@@ -6,6 +6,9 @@
 #include "Engine/GameViewportClient.h"
 #include "Framework/Application/SlateApplication.h"
 
+#include <RmlUi/Core/Elements/ElementFormControlInput.h>
+#include <RmlUi/Core/Elements/ElementFormControlTextArea.h>
+
 namespace Folio
 {
 	int32 ToRmlModifiers(const FModifierKeysState& Modifiers)
@@ -63,6 +66,42 @@ namespace Folio
 		if (Key == EKeys::X) { return KI_X; }
 		if (Key == EKeys::V) { return KI_V; }
 		return KI_UNKNOWN;
+	}
+
+	bool GetTextSelection(const Rml::Element* Element, int32& OutStart, int32& OutEnd)
+	{
+		int Start = 0;
+		int End = 0;
+		if (const auto* Input = rmlui_dynamic_cast<const Rml::ElementFormControlInput*>(Element))
+		{
+			Input->GetSelection(&Start, &End, nullptr);
+		}
+		else if (const auto* TextArea = rmlui_dynamic_cast<const Rml::ElementFormControlTextArea*>(Element))
+		{
+			TextArea->GetSelection(&Start, &End, nullptr);
+		}
+		else
+		{
+			return false;
+		}
+		OutStart = Start;
+		OutEnd = End;
+		return true;
+	}
+
+	bool SetTextSelection(Rml::Element* Element, const int32 Start, const int32 End)
+	{
+		if (auto* Input = rmlui_dynamic_cast<Rml::ElementFormControlInput*>(Element))
+		{
+			Input->SetSelectionRange(Start, End);
+			return true;
+		}
+		if (auto* TextArea = rmlui_dynamic_cast<Rml::ElementFormControlTextArea*>(Element))
+		{
+			TextArea->SetSelectionRange(Start, End);
+			return true;
+		}
+		return false;
 	}
 
 	bool IsConsoleOpen()

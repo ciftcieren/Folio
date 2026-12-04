@@ -298,6 +298,20 @@ public:
 	FOLIO_API bool FocusElement(const FString& ElementId, bool bVisible = true);
 
 	/**
+	 * The caret and selection of the text field ElementId, in characters; Start equals End for a caret alone.
+	 *
+	 * With SetTextSelection, for a screen that swaps one field for another holding the same value (a masked field and
+	 * its revealed twin): the caret stays where the player left it instead of jumping to the start.
+	 * False if the id names nothing or something that is not a text field.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Folio")
+	FOLIO_API bool GetTextSelection(const FString& ElementId, int32& Start, int32& End) const;
+
+	/** Sets the caret and selection of the text field ElementId. False if it is not a text field. */
+	UFUNCTION(BlueprintCallable, Category = "Folio")
+	FOLIO_API bool SetTextSelection(const FString& ElementId, int32 Start, int32 End);
+
+	/**
 	 * Scrolls one element to a fraction of its own range. Zero is the top, one is the bottom.
 	 *
 	 * For an affordance beside a scrolling box rather than in it: a fade or an arrow saying there is

@@ -29,6 +29,13 @@ namespace Folio
 	    for any other key. Letters are not in ToRmlKey: they reach a field as characters. */
 	Rml::Input::KeyIdentifier ToRmlEditShortcut(const FKey& Key);
 
+	/** The caret and selection of a text field (an input or a textarea) in characters, Start == End for a caret
+	    alone. False if Element is not a text field. */
+	bool GetTextSelection(const Rml::Element* Element, int32& OutStart, int32& OutEnd);
+
+	/** Sets a text field's selection, Start == End for a caret alone. False if Element is not a text field. */
+	bool SetTextSelection(Rml::Element* Element, int32 Start, int32 End);
+
 	/** RmlUi's button index, or -1 for a button it does not model. */
 	int32 ToRmlMouseButton(const FKey& Key);
 

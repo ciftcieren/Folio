@@ -1,5 +1,6 @@
 #include "FolioWidget.h"
 
+#include "FolioInput.h"
 #include "FolioModule.h"
 #include "FolioRmlUi.h"
 
@@ -414,6 +415,18 @@ bool UFolioWidget::FocusElement(const FString& ElementId, const bool bVisible)
 
 	Rml::Element* Element = Document->GetElementById(Folio::ToRmlString(ElementId));
 	return Element && Element->Focus(bVisible);
+}
+
+bool UFolioWidget::GetTextSelection(const FString& ElementId, int32& Start, int32& End) const
+{
+	Rml::ElementDocument* Document = Canvas.IsValid() ? Canvas->GetDocument() : nullptr;
+	return Document && Folio::GetTextSelection(Document->GetElementById(Folio::ToRmlString(ElementId)), Start, End);
+}
+
+bool UFolioWidget::SetTextSelection(const FString& ElementId, const int32 Start, const int32 End)
+{
+	Rml::ElementDocument* Document = Canvas.IsValid() ? Canvas->GetDocument() : nullptr;
+	return Document && Folio::SetTextSelection(Document->GetElementById(Folio::ToRmlString(ElementId)), Start, End);
 }
 
 void UFolioWidget::TakeFocus()

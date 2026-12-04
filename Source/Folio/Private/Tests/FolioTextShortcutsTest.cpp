@@ -2,6 +2,7 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 
+#include "FolioInput.h"
 #include "FolioModule.h"
 #include "SFolioCanvas.h"
 
@@ -110,6 +111,14 @@ bool FFolioTextShortcutsTest::RunTest(const FString&)
 	TestEqual(TEXT("Ctrl+V pastes"), FString(UTF8_TO_TCHAR(Field->GetValue().c_str())), FString(TEXT("keykey")));
 
 	FPlatformApplicationMisc::ClipboardCopy(*Saved);
+
+	// The caret and selection can be read and put back (a field swapped for its twin keeps them).
+	TestTrue(TEXT("a selection is set"), Folio::SetTextSelection(Field, 2, 5));
+	int32 Start = 0;
+	int32 End = 0;
+	TestTrue(TEXT("and read"), Folio::GetTextSelection(Field, Start, End));
+	TestTrue(TEXT("as it was set"), Start == 2 && End == 5);
+	TestFalse(TEXT("an element that is not a text field has none"), Folio::GetTextSelection(Canvas->GetDocument(), Start, End));
 	return true;
 }
 
