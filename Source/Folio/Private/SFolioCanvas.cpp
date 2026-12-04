@@ -9,6 +9,8 @@
 #include "FolioInvalidation.h"
 #include "FolioResolveShader.h"
 #include "FolioInput.h"
+#include "FolioInputState.h"
+#include "FolioNavigation.h"
 #include "FolioUiSounds.h"
 #include "FolioRmlUi.h"
 #include "Engine/TextureRenderTarget2D.h"
@@ -1268,6 +1270,10 @@ void SFolioCanvas::OnDeviceChanged(const Folio::EInputDevice Device)
 		return;
 	}
 
+	// Taken before the hover is cleared below, and held weakly: updating the document can rebuild it.
+	Rml::Element* const HoverNow = Context->GetHoverElement();
+	const Rml::ObserverPtr<Rml::Element> Hovered = HoverNow ? HoverNow->GetObserverPtr() : Rml::ObserverPtr<Rml::Element>();
+
 	if (Device != Folio::EInputDevice::Mouse)
 	{
 		// The cursor has not moved, so RmlUi still holds a hover chain and the element under the
@@ -1283,7 +1289,11 @@ void SFolioCanvas::OnDeviceChanged(const Folio::EInputDevice Device)
 	// Coming off the mouse, whatever holds focus was focused by a click, which means focused
 	// invisibly. Re-focusing it visibly needs a blur first: RmlUi sends no focus event when the
 	// element is already the focused one, and the visible flag rides on that event.
-	if (Previous == Folio::EInputDevice::Mouse && Device != Folio::EInputDevice::Mouse)
+	if (Previous == Folio::EInputDevice::Mouse && Device != Folio::EInputDevice::Mouse && FocusHoveredControl(Hovered.get(), Device))
+	{
+		// The key or button that switched the device now acts on the control under the pointer.
+	}
+	else if (Previous == Folio::EInputDevice::Mouse && Device != Folio::EInputDevice::Mouse)
 	{
 		Rml::Element* Focused = Context->GetFocusElement();
 
@@ -1307,6 +1317,65 @@ void SFolioCanvas::OnDeviceChanged(const Folio::EInputDevice Device)
 	}
 
 	MarkDirty(TEXT("input device changed"));
+}
+
+bool SFolioCanvas::FocusHoveredControl(Rml::Element* Hovered, const Folio::EInputDevice Device)
+{
+	// Picking up the keyboard or the pad with the pointer resting on a control starts from that control: the key that
+	// switched the device moves the hovered slider, steps the hovered option, or navigates from the hovered row,
+	// rather than from whatever was clicked last or from the top.
+	Rml::Context* Context = Host.GetContext();
+	Rml::ElementDocument* Document = Host.GetDocument();
+	if (!Hovered || !Context || !Document)
+	{
+		return false;
+	}
+
+	// A field being typed into keeps the keys: W, A, S and D are letters there.
+	if (const Rml::Element* Focused = Context->GetFocusElement(); Focused && IsTextEntry(*Focused))
+	{
+		return false;
+	}
+
+	// The document's rules for the new device decide what may take focus (an open popup can take everything else out
+	// of keyboard and pad focus). The device classes are applied by another listener on the same change, and computed
+	// values only follow at the next update, so apply them and update here first.
+	Folio::ApplyInputClasses(Document, Device, Folio::ConfirmButton());
+	Document->UpdateDocument();
+
+	for (Rml::Element* Candidate = Hovered; Candidate && Candidate != Document; Candidate = Candidate->GetParentNode())
+	{
+		const Rml::ComputedValues& Values = Candidate->GetComputedValues();
+		if (Values.tab_index() != Rml::Style::TabIndex::Auto)
+		{
+			continue;
+		}
+		if (Values.focus() == Rml::Style::Focus::None)
+		{
+			return false;
+		}
+		// RmlUi sends no focus event to the element that already has focus, and the visible flag rides on that event.
+		if (Candidate == Context->GetFocusElement())
+		{
+			Document->Focus();
+		}
+		return Candidate->Focus(true);
+	}
+	return false;
+}
+
+bool SFolioCanvas::IsTextEntry(const Rml::Element& Element)
+{
+	if (Element.GetTagName() == "textarea")
+	{
+		return true;
+	}
+	if (Element.GetTagName() != "input")
+	{
+		return false;
+	}
+	const Rml::String Type = Element.GetAttribute<Rml::String>("type", "text");
+	return Type != "range" && Type != "checkbox" && Type != "radio" && Type != "submit" && Type != "button";
 }
 
 void SFolioCanvas::FocusFirstElement()

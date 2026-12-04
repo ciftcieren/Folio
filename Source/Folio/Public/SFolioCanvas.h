@@ -12,6 +12,7 @@
 namespace Rml
 {
 	class Context;
+	class Element;
 	class ElementDocument;
 }
 
@@ -208,6 +209,13 @@ public:
 	 * where a document starts.
 	 */
 	void FocusFirstElement();
+
+	/** Coming off the mouse: focuses the control under the pointer, if the new device may focus it and no text field is
+	    being typed into. True if it did. */
+	bool FocusHoveredControl(Rml::Element* Hovered, Folio::EInputDevice Device);
+
+	/** A text field or text area: keys type into it rather than navigate. */
+	static bool IsTextEntry(const Rml::Element& Element);
 
 	/**
 	 * Takes Slate focus back when a document that asked to keep it has lost it.
