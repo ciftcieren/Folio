@@ -2372,6 +2372,10 @@ void FFolioRenderInterface::RenderShader(const Rml::CompiledShaderHandle Shader,
 		return;
 	}
 
+	// What the texture coordinates divide by: see GradientTextureExtent.
+	const Folio::FGradient& Gradient = (*Shaders.Find(Shader))->Gradient;
+	const FVector2f TextureExtent = Folio::GradientTextureExtent(Folio::GradientTextureSize(Gradient, BoxSize), BoxSize);
+
 	if (DrawList || !Layers.IsEmpty())
 	{
 		FVector2f Offset;
@@ -2389,7 +2393,7 @@ void FFolioRenderInterface::RenderShader(const Rml::CompiledShaderHandle Shader,
 
 		for (FFolioUIVertex& Vertex : Draw.Vertices)
 		{
-			Vertex.UV /= BoxSize;
+			Vertex.UV /= TextureExtent;
 		}
 
 		if (DrawList)
@@ -2406,7 +2410,7 @@ void FFolioRenderInterface::RenderShader(const Rml::CompiledShaderHandle Shader,
 	}
 
 	ApplyClipping();
-	DrawGeometry(Compiled, At, Entry->Handle, FVector2f(1.0f / BoxSize.X, 1.0f / BoxSize.Y));
+	DrawGeometry(Compiled, At, Entry->Handle, FVector2f(1.0f / TextureExtent.X, 1.0f / TextureExtent.Y));
 }
 
 void FFolioRenderInterface::ReleaseShader(const Rml::CompiledShaderHandle Shader)

@@ -191,16 +191,26 @@ namespace Folio
 		return FIntPoint(FMath::Min(Full.X, MaxSmoothSize), FMath::Min(Full.Y, MaxSmoothSize));
 	}
 
+	FVector2f GradientTextureExtent(const FIntPoint TextureSize, const FVector2f BoxSize)
+	{
+		const auto Axis = [](const int32 Texels, const float Box)
+		{
+			return Texels == FMath::Max(FMath::CeilToInt(Box), 1) ? static_cast<float>(Texels) : FMath::Max(Box, 1.0f);
+		};
+		return FVector2f(Axis(TextureSize.X, BoxSize.X), Axis(TextureSize.Y, BoxSize.Y));
+	}
+
 	void RasterizeGradient(const FGradient& Gradient, const FVector2f BoxSize, const FIntPoint TextureSize,
 		TArray<uint8>& OutBgra)
 	{
 		OutBgra.SetNumUninitialized(TextureSize.X * TextureSize.Y * 4);
 
-		// Texel X covers [X, X + 1) / TextureSize.X of the box, and a bilinear sampler returns it
+		// Texel X covers [X, X + 1) / TextureSize.X of its extent, and a bilinear sampler returns it
 		// unblended at that span's centre. Sampling the box's corners instead (X / (TextureSize - 1))
 		// put every texel up to one texel off what it is drawn over, which smeared a hard stop over
 		// two pixels.
-		const FVector2f Step(BoxSize.X / static_cast<float>(TextureSize.X), BoxSize.Y / static_cast<float>(TextureSize.Y));
+		const FVector2f Extent = GradientTextureExtent(TextureSize, BoxSize);
+		const FVector2f Step(Extent.X / static_cast<float>(TextureSize.X), Extent.Y / static_cast<float>(TextureSize.Y));
 
 		for (int32 Y = 0; Y < TextureSize.Y; ++Y)
 		{

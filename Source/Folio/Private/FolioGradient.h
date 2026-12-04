@@ -55,8 +55,19 @@ namespace Folio
 	FIntPoint GradientTextureSize(const FGradient& Gradient, FVector2f BoxSize);
 
 	/**
+	 * The pixels of the box a baked texture spans on each axis: the texture coordinate is the box
+	 * pixel offset divided by this. Where the texture has one texel per pixel (its size is the box
+	 * size rounded up), a texel is exactly one pixel, so a pixel-aligned box reads every texel
+	 * unblended from its first pixel to its last; the texture runs past a fractional box's far edge,
+	 * which is never drawn. Stretching it over the fractional box instead made each texel slightly
+	 * smaller than a pixel, and the drift blended the far edge's line across two pixels. Elsewhere
+	 * the texture spans the box.
+	 */
+	FVector2f GradientTextureExtent(FIntPoint TextureSize, FVector2f BoxSize);
+
+	/**
 	 * Evaluates the gradient over a box of the given size into premultiplied BGRA, one sample at the
-	 * centre of each texel's share of the box: where a bilinear sampler reads the texel back.
+	 * centre of each texel's span (GradientTextureExtent): where a bilinear sampler reads the texel back.
 	 */
 	void RasterizeGradient(const FGradient& Gradient, FVector2f BoxSize, FIntPoint TextureSize,
 		TArray<uint8>& OutBgra);

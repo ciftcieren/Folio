@@ -62,6 +62,27 @@ bool FFolioGradientHairlineTest::RunTest(const FString&)
 		TestEqual(TEXT("The pixel after the line is clear"), AlphaAt(Bgra, 2), 0);
 	}
 
+	// The right edge line of a row whose width is fractional (dp layout): the line covers the last pixel the
+	// box draws. The texture is one texel per pixel from the box's left edge, so that pixel reads the
+	// texel at its centre unblended.
+	{
+		const FVector2f Box(520.4f, 27.0f);
+		Folio::FGradient Gradient = Hairline(FVector2f(-1.0f, 0.0f), Box.X, 1.0f);
+		Gradient.P0 = FVector2f(Box.X, 0.0f);
+		Gradient.P1 = FVector2f(0.0f, 0.0f);
+		const FIntPoint Size = Folio::GradientTextureSize(Gradient, Box);
+		const FVector2f Extent = Folio::GradientTextureExtent(Size, Box);
+		TestTrue(TEXT("A texel is one pixel wide"), Size == FIntPoint(521, 1) && Extent.X == 521.0f);
+
+		TArray<uint8> Bgra;
+		Folio::RasterizeGradient(Gradient, Box, Size, Bgra);
+		// Pixel 519 is the last whose centre (519.5) is inside the box; the line covers 519.4 to 520.4.
+		const float Texel = 519.5f / Extent.X * Size.X - 0.5f;
+		TestEqual(TEXT("The last drawn pixel samples a texel centre"), Texel, 519.0f);
+		TestEqual(TEXT("The last drawn pixel is the solid line"), AlphaAt(Bgra, 519), 255);
+		TestEqual(TEXT("The pixel before it is clear"), AlphaAt(Bgra, 518), 0);
+	}
+
 	// A diagonal changes in both directions: still capped, as a smooth fill needs no more.
 	{
 		const FVector2f Box(1920.0f, 1080.0f);
