@@ -16,7 +16,8 @@ namespace FolioLevelActions
 	void SelectActorsWithBrokenDocuments();
 
 	/**
-	 * Warns once if the project's UI tree will not be in a packaged build.
+	 * Warns once if any of the project's UI tree will not be in a packaged build. The whole tree may be
+	 * staged, or only some directories of it, with the rest named in UFolioSettings::UnstagedUiDirectories.
 	 *
 	 * Everything reads loose files until the moment it is packaged, so this is the one mistake that
 	 * cannot be found by looking at the game: it is correct in the editor, correct standalone, and
@@ -24,6 +25,13 @@ namespace FolioLevelActions
 	 * has nobody watching it and this is a one-line fix in Project Settings.
 	 */
 	void CheckStagedDirectories();
+
+	/**
+	 * The files a packaged build would leave out without anyone choosing to: every file not under a staged
+	 * directory or a directory the project marks as left out. Full, normalized paths in and out. A directory
+	 * covers a path only at a path boundary, so "UI/dev" does not cover "UI/devices".
+	 */
+	TArray<FString> FindUnstagedFiles(const TArray<FString>& Files, const TArray<FString>& StagedDirectories, const TArray<FString>& LeftOutDirectories);
 
 	/**
 	 * Adds whatever the open level's documents need to the packaging staging list.

@@ -55,4 +55,16 @@ public:
 	 */
 	UPROPERTY(Config, EditAnywhere, Category = "Authoring")
 	bool bShowPluginDocumentsInPicker = true;
+
+	/**
+	 * Directories of the UI tree a packaged build deliberately leaves out, relative to the project: a
+	 * development gallery, mock data, scratch documents.
+	 *
+	 * The startup packaging check accepts a project that stages only part of its UI tree, as long as every
+	 * file in it is either under a staged directory or under one of these. Anything else is reported,
+	 * because it would be missing from the build. Prefixes rather than exact paths, so one entry covers
+	 * a tree.
+	 */
+	UPROPERTY(Config, EditAnywhere, Category = "Packaging")
+	TArray<FString> UnstagedUiDirectories;
 };

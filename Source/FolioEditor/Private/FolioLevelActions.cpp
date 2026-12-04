@@ -3,6 +3,7 @@
 #include "FolioDocumentPath.h"
 #include "FolioMarkerDocument.h"
 #include "FolioModule.h"
+#include "FolioSettings.h"
 #include "FolioWorldDocument.h"
 
 #include "Editor.h"
@@ -396,37 +397,94 @@ void FolioLevelActions::CheckStagedDirectories()
 		return;
 	}
 
-	FString Wanted = UiRoot;
-	FPaths::NormalizeDirectoryName(Wanted);
-
-	for (const FDirectoryPath& Staged : Packaging->DirectoriesToAlwaysStageAsUFS)
+	TArray<FString> Staged;
+	for (const FDirectoryPath& Entry : Packaging->DirectoriesToAlwaysStageAsUFS)
 	{
-		FString Root = FPaths::ConvertRelativePathToFull(FPaths::ProjectContentDir() / Staged.Path);
-		FPaths::NormalizeDirectoryName(Root);
+		Staged.Add(FPaths::ConvertRelativePathToFull(FPaths::ProjectContentDir() / Entry.Path));
+	}
 
-		// The tree itself or anything above it, since staging a parent takes the children with it.
-		if (Wanted.StartsWith(Root, ESearchCase::IgnoreCase))
+	// Left-out directories are written relative to the project, as the picker's hidden directories are.
+	TArray<FString> LeftOut;
+	if (const UFolioSettings* Settings = GetDefault<UFolioSettings>())
+	{
+		for (const FString& Entry : Settings->UnstagedUiDirectories)
 		{
-			return;
+			if (!Entry.IsEmpty())
+			{
+				LeftOut.Add(FPaths::ConvertRelativePathToFull(FFolioModule::Get().GetContentRoot() / Entry));
+			}
 		}
 	}
 
-	// The relative form, because that is what has to be typed into the setting: entries are resolved
-	// against Content rather than the project root, which is what the leading `../` is doing.
-	FString Relative = UiRoot;
-	FPaths::MakePathRelativeTo(Relative, *FPaths::ProjectContentDir());
+	// Every file, not only documents: a staged document whose stylesheet, font or image is left behind is
+	// as broken in the build as a missing one.
+	TArray<FString> Files;
+	IFileManager::Get().FindFilesRecursive(Files, *UiRoot, TEXT("*"), true, false);
+	for (FString& File : Files)
+	{
+		File = FPaths::ConvertRelativePathToFull(File);
+	}
+
+	const TArray<FString> Unstaged = FindUnstagedFiles(Files, Staged, LeftOut);
+	if (Unstaged.IsEmpty())
+	{
+		return;
+	}
+
+	// Named by directory, relative to Content as the staging setting wants them typed (the leading `../`).
+	TArray<FString> Directories;
+	for (const FString& File : Unstaged)
+	{
+		FString Directory = FPaths::GetPath(File);
+		FPaths::MakePathRelativeTo(Directory, *FPaths::ProjectContentDir());
+		Directories.AddUnique(Directory);
+	}
+	Directories.Sort();
 
 	FMessageLog Log(FolioMessageLogName);
 	Log.NewPage(LOCTEXT("StagingPage", "Packaging"));
 	Log.Warning()->AddToken(FTextToken::Create(FText::Format(
-		LOCTEXT("UiTreeUnstaged",
-			"{0} {0}|plural(one=document,other=documents) live in '{1}', which packaging will not stage. "
-			"Every one of them will be missing from a packaged build, while the editor and a standalone "
-			"run keep working. Add (Path=\"{2}\") to Project Settings > Packaging > Additional "
-			"Non-Asset Directories to Package."),
-		FText::AsNumber(Documents.Num()), FText::FromString(UiRoot), FText::FromString(Relative))));
+		LOCTEXT("UiFilesUnstaged",
+			"{0} {0}|plural(one=file,other=files) of the UI tree '{1}' will be missing from a packaged build, while "
+			"the editor and a standalone run keep working: {2}. Add each directory (or one above it) to Project "
+			"Settings > Packaging > Additional Non-Asset Directories to Package, or, if the build should leave it "
+			"out, to Project Settings > Plugins > Folio > Unstaged UI Directories."),
+		FText::AsNumber(Unstaged.Num()), FText::FromString(UiRoot), FText::FromString(FString::Join(Directories, TEXT(", "))))));
 
 	Log.Open(EMessageSeverity::Warning, /*bForce*/ true);
+}
+
+TArray<FString> FolioLevelActions::FindUnstagedFiles(const TArray<FString>& Files, const TArray<FString>& StagedDirectories, const TArray<FString>& LeftOutDirectories)
+{
+	// Each directory as a prefix ending in a slash, so a directory covers its tree and nothing beside it.
+	auto AsPrefixes = [](const TArray<FString>& Directories)
+	{
+		TArray<FString> Prefixes;
+		for (FString Directory : Directories)
+		{
+			FPaths::NormalizeDirectoryName(Directory);
+			Prefixes.Add(Directory + TEXT("/"));
+		}
+		return Prefixes;
+	};
+
+	const TArray<FString> Covered = AsPrefixes(StagedDirectories);
+	const TArray<FString> Excluded = AsPrefixes(LeftOutDirectories);
+	auto IsUnder = [](const FString& File, const TArray<FString>& Prefixes)
+	{
+		return Prefixes.ContainsByPredicate([&File](const FString& Prefix) { return File.StartsWith(Prefix, ESearchCase::IgnoreCase); });
+	};
+
+	TArray<FString> Unstaged;
+	for (FString File : Files)
+	{
+		FPaths::NormalizeFilename(File);
+		if (!IsUnder(File, Covered) && !IsUnder(File, Excluded))
+		{
+			Unstaged.Add(File);
+		}
+	}
+	return Unstaged;
 }
 
 namespace
