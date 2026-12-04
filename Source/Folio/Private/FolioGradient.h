@@ -42,12 +42,21 @@ namespace Folio
 	bool ParseGradient(const Rml::String& Name, const Rml::Dictionary& Parameters, FGradient& OutGradient);
 
 	/**
-	 * Evaluates the gradient over a box of the given size into premultiplied BGRA.
+	 * The texture a gradient over a box of BoxSize pixels is baked into.
 	 *
-	 * The size is the resolution of the generated texture, not the element: a gradient is
-	 * smooth, so a modest texture stretched over a large box is indistinguishable from one
-	 * evaluated per pixel, and it keeps a full-screen background from allocating a
-	 * full-screen texture.
+	 * A linear gradient along an axis (to right, to bottom, 90deg, 180deg, ...) changes along that
+	 * axis only, so it bakes one texel thick and one texel per pixel along it: a hard stop - the
+	 * 1 px edge line a stylesheet draws with linear-gradient(90deg, colour 1px, transparent 1px) -
+	 * stays a crisp pixel on a box of any length, as the per-pixel shader in the preview tool and
+	 * Studio draws it, for a few kilobytes. Anything else changes in both directions and is capped:
+	 * a modest texture stretched over a large box is indistinguishable from one evaluated per
+	 * pixel, and a full-screen background does not allocate a full-screen texture.
+	 */
+	FIntPoint GradientTextureSize(const FGradient& Gradient, FVector2f BoxSize);
+
+	/**
+	 * Evaluates the gradient over a box of the given size into premultiplied BGRA, one sample at the
+	 * centre of each texel's share of the box: where a bilinear sampler reads the texel back.
 	 */
 	void RasterizeGradient(const FGradient& Gradient, FVector2f BoxSize, FIntPoint TextureSize,
 		TArray<uint8>& OutBgra);

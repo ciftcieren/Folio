@@ -168,20 +168,45 @@ namespace Folio
 		}
 	}
 
+	FIntPoint GradientTextureSize(const FGradient& Gradient, const FVector2f BoxSize)
+	{
+		// Smooth gradients: see the header. Axis gradients: longer than any screen, and still small.
+		static constexpr int32 MaxSmoothSize = 256;
+		static constexpr int32 MaxAxisLength = 8192;
+		const FIntPoint Full(FMath::Max(FMath::CeilToInt(BoxSize.X), 1), FMath::Max(FMath::CeilToInt(BoxSize.Y), 1));
+
+		if (Gradient.Type == FGradient::EType::Linear)
+		{
+			const FVector2f Axis = Gradient.P1 - Gradient.P0;
+			if (FMath::Abs(Axis.Y) <= KINDA_SMALL_NUMBER * FMath::Abs(Axis.X))
+			{
+				return FIntPoint(FMath::Min(Full.X, MaxAxisLength), 1);
+			}
+			if (FMath::Abs(Axis.X) <= KINDA_SMALL_NUMBER * FMath::Abs(Axis.Y))
+			{
+				return FIntPoint(1, FMath::Min(Full.Y, MaxAxisLength));
+			}
+		}
+
+		return FIntPoint(FMath::Min(Full.X, MaxSmoothSize), FMath::Min(Full.Y, MaxSmoothSize));
+	}
+
 	void RasterizeGradient(const FGradient& Gradient, const FVector2f BoxSize, const FIntPoint TextureSize,
 		TArray<uint8>& OutBgra)
 	{
 		OutBgra.SetNumUninitialized(TextureSize.X * TextureSize.Y * 4);
 
-		const FVector2f Step(
-			TextureSize.X > 1 ? BoxSize.X / static_cast<float>(TextureSize.X - 1) : 0.0f,
-			TextureSize.Y > 1 ? BoxSize.Y / static_cast<float>(TextureSize.Y - 1) : 0.0f);
+		// Texel X covers [X, X + 1) / TextureSize.X of the box, and a bilinear sampler returns it
+		// unblended at that span's centre. Sampling the box's corners instead (X / (TextureSize - 1))
+		// put every texel up to one texel off what it is drawn over, which smeared a hard stop over
+		// two pixels.
+		const FVector2f Step(BoxSize.X / static_cast<float>(TextureSize.X), BoxSize.Y / static_cast<float>(TextureSize.Y));
 
 		for (int32 Y = 0; Y < TextureSize.Y; ++Y)
 		{
 			for (int32 X = 0; X < TextureSize.X; ++X)
 			{
-				const FVector2f Point(X * Step.X, Y * Step.Y);
+				const FVector2f Point((X + 0.5f) * Step.X, (Y + 0.5f) * Step.Y);
 				const FColor Colour = SampleStops(Gradient, EvaluateT(Gradient, Point));
 
 				const int32 Index = (Y * TextureSize.X + X) * 4;
