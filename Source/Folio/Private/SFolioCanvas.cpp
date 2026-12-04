@@ -1173,7 +1173,8 @@ FReply SFolioCanvas::OnKeyDown(const FGeometry& MyGeometry, const FKeyEvent& Key
 	if (const Rml::Input::KeyIdentifier Nav = Folio::ToNavigationKey(KeyEvent.GetKey(), Extra);
 		Nav != Rml::Input::KI_UNKNOWN)
 	{
-		SendNavigation(Nav, Modifiers | Extra);
+		// A pad button: released when it comes up (OnKeyUp), so a control can act while it is held.
+		SendNavigation(Nav, Modifiers | Extra, /*bRelease*/ !KeyEvent.GetKey().IsGamepadKey());
 		return FReply::Handled();
 	}
 
@@ -1455,7 +1456,7 @@ void SFolioCanvas::OnFocusLost(const FFocusEvent& FocusEvent)
 	SPanel::OnFocusLost(FocusEvent);
 }
 
-bool SFolioCanvas::SendNavigation(const Rml::Input::KeyIdentifier Key, const int32 Modifiers)
+bool SFolioCanvas::SendNavigation(const Rml::Input::KeyIdentifier Key, const int32 Modifiers, const bool bRelease)
 {
 	Rml::Context* Context = Host.GetContext();
 	if (!Context)
@@ -1470,12 +1471,16 @@ bool SFolioCanvas::SendNavigation(const Rml::Input::KeyIdentifier Key, const int
 	Context->ProcessMouseLeave();
 
 	// Down and up together. RmlUi navigates on the press, but an element left thinking a key is
-	// still held misbehaves the next time the same key arrives.
+	// still held misbehaves the next time the same key arrives. A pad button is the exception: its
+	// real release follows from OnKeyUp.
 	const Rml::Element* Before = Context->GetFocusElement();
 
 	bool bConsumed = !Context->ProcessKeyDown(Key, Modifiers);
 	bConsumed |= Folio::WrapNavigation(*Context, Key, Before);
-	Context->ProcessKeyUp(Key, Modifiers);
+	if (bRelease)
+	{
+		Context->ProcessKeyUp(Key, Modifiers);
+	}
 
 	static const IConsoleVariable* TraceVar =
 		IConsoleManager::Get().FindConsoleVariable(TEXT("folio.Input.Trace"));
@@ -1537,6 +1542,18 @@ FReply SFolioCanvas::OnKeyUp(const FGeometry& MyGeometry, const FKeyEvent& KeyEv
 
 	Rml::Context* Context = Host.GetContext();
 	const Rml::Input::KeyIdentifier Key = Folio::ToRmlKey(KeyEvent.GetKey());
+	if (Context && Key == Rml::Input::KI_UNKNOWN && !GameKeys.Contains(KeyEvent.GetKey()))
+	{
+		// A pad button arrived as the navigation key it stands for (OnKeyDown, SendNavigation without the release), so
+		// it is released as that key when it comes up. A control that acts while it is held (hold to confirm) needs to
+		// know when the player lets go.
+		int32 Extra = 0;
+		if (const Rml::Input::KeyIdentifier Nav = Folio::ToNavigationKey(KeyEvent.GetKey(), Extra); Nav != Rml::Input::KI_UNKNOWN)
+		{
+			Context->ProcessKeyUp(Nav, Folio::ToRmlModifiers(KeyEvent.GetModifierKeys()) | Extra);
+			return FReply::Handled();
+		}
+	}
 	if (!Context || Key == Rml::Input::KI_UNKNOWN)
 	{
 		// Paired with the press: a release reaching the game after its press did not leaves
