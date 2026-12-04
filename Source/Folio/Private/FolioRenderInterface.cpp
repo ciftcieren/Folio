@@ -2355,6 +2355,16 @@ void FFolioRenderInterface::RenderShader(const Rml::CompiledShaderHandle Shader,
 		return;
 	}
 
+	// A baked gradient is a texture, so a box starting between pixels would have every texel blended
+	// across two of them: a 1 px edge line drawn as two half-strength pixels, doubled where two such
+	// lines cross at a corner. The preview tool's per-pixel shader picks one side instead. Starting the
+	// bake on a whole pixel does the same, moving the gradient under half a pixel against its box.
+	// A projected box (At is zero, the projection is in the vertices) keeps its exact position.
+	if (!bProjective)
+	{
+		At = Rml::Vector2f(FMath::RoundToFloat(At.x), FMath::RoundToFloat(At.y));
+	}
+
 	// The gradient's parameters are expressed in the element box's pixel space, and so are
 	// the geometry's texture coordinates. The box size is therefore the extent of those
 	// coordinates, not of the positions, which differ once a border radius trims the corners.
