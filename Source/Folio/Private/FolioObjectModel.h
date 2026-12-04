@@ -58,6 +58,9 @@ public:
 
 	const FString& GetModelName() const { return ModelName; }
 
+	/** The object the model reads, null once it is gone. */
+	UObject* GetSource() const { return Source.Get(); }
+
 	/** One mirrored value, and the kind that decides which of the four slots carries it. */
 	struct FValue
 	{

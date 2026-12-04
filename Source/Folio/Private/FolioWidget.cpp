@@ -70,7 +70,8 @@ void UFolioWidget::ApplyBindings()
 
 	for (const FFolioViewModelBinding& Binding : Bindings)
 	{
-		if (Binding.Source && !Canvas->HasObjectModel(Binding.ModelName))
+		// Bound already to the same object is a no-op in the host; to another object it is replaced.
+		if (Binding.Source)
 		{
 			Canvas->BindObjectModel(Binding.ModelName, Binding.Source, Binding.bPollEveryFrame);
 		}

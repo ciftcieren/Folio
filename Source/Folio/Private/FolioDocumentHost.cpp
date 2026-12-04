@@ -377,6 +377,21 @@ bool FFolioDocumentHost::BindObjectModel(const FString& ModelName, UObject* Sour
 		Context->RemoveDataModel(Folio::ToRmlString(ModelName));
 	}
 
+	// Bound already. The same object is nothing to do. Another object replaces it, and its document needs a reload to
+	// see the swap, as for a mock: a widget reused for a new screen (CommonUI's layer pools) binds the same name to a
+	// new view model, and the reloaded document has to reach that one, not the object of the screen before.
+	const int32 Existing = ObjectModels.IndexOfByPredicate(
+		[&ModelName](const TUniquePtr<FFolioObjectModel>& Bound) { return Bound.IsValid() && Bound->GetModelName() == ModelName; });
+	if (Existing != INDEX_NONE)
+	{
+		if (ObjectModels[Existing]->GetSource() == Source)
+		{
+			return true;
+		}
+		ObjectModels.RemoveAt(Existing);
+		Context->RemoveDataModel(Folio::ToRmlString(ModelName));
+	}
+
 	TUniquePtr<FFolioObjectModel> Model = MakeUnique<FFolioObjectModel>();
 	if (!Model->Mount(Context, ModelName, Source, bPollEveryFrame))
 	{
