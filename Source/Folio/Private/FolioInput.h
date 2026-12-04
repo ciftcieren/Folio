@@ -25,6 +25,10 @@ namespace Folio
 	 */
 	Rml::Input::KeyIdentifier ToRmlKey(const FKey& Key);
 
+	/** The letter of a text field's clipboard shortcut with Ctrl (select all, copy, cut, paste): A, C, X, V. Unknown
+	    for any other key. Letters are not in ToRmlKey: they reach a field as characters. */
+	Rml::Input::KeyIdentifier ToRmlEditShortcut(const FKey& Key);
+
 	/** RmlUi's button index, or -1 for a button it does not model. */
 	int32 ToRmlMouseButton(const FKey& Key);
 

@@ -54,6 +54,17 @@ namespace Folio
 		return KI_UNKNOWN;
 	}
 
+	Rml::Input::KeyIdentifier ToRmlEditShortcut(const FKey& Key)
+	{
+		using namespace Rml::Input;
+
+		if (Key == EKeys::A) { return KI_A; }
+		if (Key == EKeys::C) { return KI_C; }
+		if (Key == EKeys::X) { return KI_X; }
+		if (Key == EKeys::V) { return KI_V; }
+		return KI_UNKNOWN;
+	}
+
 	bool IsConsoleOpen()
 	{
 		const UGameViewportClient* Viewport = GEngine ? GEngine->GameViewport : nullptr;

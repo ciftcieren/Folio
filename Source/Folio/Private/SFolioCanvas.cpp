@@ -1119,6 +1119,17 @@ FReply SFolioCanvas::OnKeyDown(const FGeometry& MyGeometry, const FKeyEvent& Key
 		return FReply::Handled();
 	}
 
+	// Ctrl+A, C, X and V in a field being typed into: select all, copy, cut, paste. RmlUi's field handles them on the
+	// key, but letters only ever reached it as characters, so the shortcuts did nothing.
+	if (bTyping && KeyEvent.IsControlDown() && !KeyEvent.IsAltDown())
+	{
+		if (const Rml::Input::KeyIdentifier Shortcut = Folio::ToRmlEditShortcut(KeyEvent.GetKey()); Shortcut != Rml::Input::KI_UNKNOWN)
+		{
+			Context->ProcessKeyDown(Shortcut, Modifiers);
+			return FReply::Handled();
+		}
+	}
+
 	if (const Rml::Input::KeyIdentifier Key = Folio::ToRmlKey(KeyEvent.GetKey());
 		Key != Rml::Input::KI_UNKNOWN)
 	{
