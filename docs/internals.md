@@ -897,3 +897,9 @@ A document ending with a full-screen sheen, scrim or vignette keeps all its text
 **Scope inside the render-thread lambdas.** A layer is replayed, blurred, masked and resolved on the render thread, and a scope on the game-thread function that queued it ends at the enqueue, so milliseconds report as microseconds. Every render-thread lambda carries its own scope and cycle counter, and the graph builder a GPU stat scope. Measured at 4x on one screen: about 1 ms of GPU for the whole UI against a 20 ms scene, with the layer pool holding 316 MB at a 1915x1270 context.
 
 **An unchanged frame reuses the target.** The layout reports whether it updated, and the held-back runs are kept from the last render rather than dropped, so a still screen composites the existing target and draws only its text.
+
+## M_FolioMSDF is Translucent with straight colour, not AlphaComposite
+
+Slate gamma-encodes a material's colour after the material has run (`GammaCorrect` in `SlateElementPixelShader.usf`). With `AlphaComposite` the material's colour is already colour x coverage, so the encoding lands on that product: `encode(c x colour) + (1 - c) x background`. Encoding brightens small values steeply, so every partly covered edge pixel came out too bright, and text on screen read heavier and harsher than the preview tool's. Measured against a lossless PIE capture at the same scale, that model fitted Unreal's pixels at 0.98-1.00 across three sizes; plain blending did not (1.25-1.51).
+
+The material therefore divides the shaded colour by its coverage (floored, so an empty pixel does not divide by zero) and is `Translucent`: Slate encodes the straight colour and blends it by coverage, `c x encode(colour) + (1 - c) x background`, which is what the preview tool does. Only Slate's path uses this material; the layer, recording and world paths resolve fields through their own shaders and blend states.
