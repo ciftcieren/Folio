@@ -173,7 +173,9 @@ bool UFolioWidget::BindViewModel(const FString& ModelName, UObject* Source, cons
 			TEXT("Bind before the document loads to avoid it."),
 			*ModelName, *DocumentPath);
 
-		Canvas->ReloadDocument();
+		// Loaded afresh rather than hot reloaded: a new model is a new screen (a widget reused from a CommonUI layer
+		// pool), so there is no focus or scroll of the old one to put back, and no stylesheet changed on disk.
+		Canvas->LoadDocument(DocumentPath);
 	}
 
 	return true;

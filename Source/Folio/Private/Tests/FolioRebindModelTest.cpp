@@ -3,6 +3,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
 #include "FolioModule.h"
+#include "FolioReload.h"
 #include "FolioTestViewModel.h"
 #include "SFolioCanvas.h"
 
@@ -83,6 +84,12 @@ bool FFolioRebindModelTest::RunTest(const FString&)
 	TestTrue(TEXT("another object under the same name binds"), Canvas->BindObjectModel(TEXT("m"), Second.Get()));
 	Canvas->ReloadDocument();
 	TestEqual(TEXT("the reloaded document reads the new object"), Shown(*Canvas, Geometry), FString(TEXT("second")));
+
+	// Nothing focused but the document itself: a reload has no focus to put back (it warned that it could not find
+	// "body:nth-of-type(1)" every time).
+	Canvas->GetDocument()->Focus();
+	TestTrue(TEXT("the document holding focus is not recorded as a focus to restore"),
+		Folio::Reload::CaptureDocumentState(Canvas->GetContext(), Canvas->GetDocument()).FocusPath.IsEmpty());
 	return true;
 }
 

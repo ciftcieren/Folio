@@ -96,7 +96,9 @@ namespace Folio::Reload
 			return State;
 		}
 
-		if (Rml::Element* Focused = Context->GetFocusElement())
+		// The document itself holding focus is nothing focused: the reloaded document starts there anyway. Recorded, it
+		// was a path the restore could not find (a document is not its own descendant), and a warning every time.
+		if (Rml::Element* Focused = Context->GetFocusElement(); Focused && Focused != Document)
 		{
 			State.FocusPath = ComputeElementPath(Focused);
 			State.bFocusVisible = Focused->IsPseudoClassSet("focus-visible");
