@@ -157,6 +157,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Folio")
 	FOLIO_API void LoadDocument(const FString& InDocumentPath);
 
+	/** Whether the document is up: built and loaded. False before the widget is built. */
+	UFUNCTION(BlueprintPure, Category = "Folio")
+	FOLIO_API bool IsDocumentLoaded() const;
+
 	/**
 	 * Binds a UObject's properties as a named data model, so a document can read them.
 	 *

@@ -128,6 +128,11 @@ void UFolioWidget::LoadDocument(const FString& InDocumentPath)
 	}
 }
 
+bool UFolioWidget::IsDocumentLoaded() const
+{
+	return Canvas.IsValid() && Canvas->GetDocument() != nullptr;
+}
+
 bool UFolioWidget::BindViewModel(const FString& ModelName, UObject* Source, const bool bPollEveryFrame)
 {
 	FOLIO_RML_SCOPE();
@@ -141,6 +146,13 @@ bool UFolioWidget::BindViewModel(const FString& ModelName, UObject* Source, cons
 	// viewport or a hot reload all cause - puts the same models back.
 	const int32 Existing = Bindings.IndexOfByPredicate(
 		[&ModelName](const FFolioViewModelBinding& Binding) { return Binding.ModelName.Equals(ModelName, ESearchCase::CaseSensitive); });
+
+	// The same model again changes nothing, so it rebuilds nothing: a screen reused from a CommonUI pool whose owner
+	// keeps one model across openings binds it on every opening, and each rebuild was a full document load.
+	if (Existing != INDEX_NONE && Bindings[Existing].Source == Source && Bindings[Existing].bPollEveryFrame == bPollEveryFrame)
+	{
+		return true;
+	}
 
 	FFolioViewModelBinding Binding;
 	Binding.ModelName = ModelName;
