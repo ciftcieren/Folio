@@ -17,3 +17,7 @@
 *.ttf   binary
 *.otf   binary
 *.wasm  binary
+
+# Dependency patches are exact bytes: the Unreal build hashes them against the RMLUI_PATCHES stamp, and an
+# end-of-line conversion on checkout changes the hash without changing the patch.
+*.patch -text
