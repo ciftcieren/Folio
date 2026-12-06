@@ -1,0 +1,38 @@
+From: ORYO (fork-only)
+Subject: [PATCH] Size an image quad from its own rounded size, not its rounded edges
+
+An image was drawn into the render box, whose size is the rounded bottom-right minus the rounded
+top-left. That size changes by a pixel with where the element lands, so the same 4.6 px sprite drew 4 px
+wide in one button and 5 px in the next, and at scale 1.333 its ink varied almost twofold. The quad now
+takes the content size rounded on its own, kept at one pixel or more when the image is visible; the
+position is rounded when it renders, as before. Backgrounds keep the edge rule, which is what stops gaps
+between boxes placed border to border.
+
+Removable when upstream RmlUi sizes images independently of position.
+---
+diff --git a/Source/Core/Elements/ElementImage.cpp b/Source/Core/Elements/ElementImage.cpp
+index 42fd9010..67212546 100644
+--- a/Source/Core/Elements/ElementImage.cpp
++++ b/Source/Core/Elements/ElementImage.cpp
+@@ -176,9 +176,18 @@ void ElementImage::GenerateGeometry()
+ 
+ 	const ComputedValues& computed = GetComputedValues();
+ 	const ColourbPremultiplied quad_colour = computed.image_color().ToPremultiplied(computed.opacity());
+-	const RenderBox render_box = GetRenderBox(BoxArea::Content);
+-
+-	MeshUtilities::GenerateQuad(mesh, render_box.GetFillOffset(), render_box.GetFillSize(), quad_colour, texcoords[0], texcoords[1]);
++	// The quad is sized from the content box rounded on its own, never from the rounded edges, which change the size
++	// by a pixel with the element's position: one sprite drawn 4 px wide in one place and 5 px in another. Rendering
++	// rounds the position, so the same image is the same pixels wherever it lands. A visible image keeps one pixel.
++	const Box& box = GetBox();
++	const Vector2f content_size = box.GetSize(BoxArea::Content);
++	Vector2f quad_size = content_size.Round();
++	if (content_size.x > 0.f)
++		quad_size.x = Math::Max(quad_size.x, 1.f);
++	if (content_size.y > 0.f)
++		quad_size.y = Math::Max(quad_size.y, 1.f);
++
++	MeshUtilities::GenerateQuad(mesh, box.GetPosition(BoxArea::Content).Round(), quad_size, quad_colour, texcoords[0], texcoords[1]);
+ 
+ 	if (RenderManager* render_manager = GetRenderManager())
+ 		geometry = render_manager->MakeGeometry(std::move(mesh));
