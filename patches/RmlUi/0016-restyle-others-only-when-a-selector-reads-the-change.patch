@@ -1,0 +1,283 @@
+From: ORYO (fork-only)
+Subject: [PATCH] Restyle siblings and descendants only when a selector reads the change
+
+A class or pseudo-class change on an element dirtied the definitions of its siblings and of every descendant of
+those, in case a sibling combinator or a descendant selector read it. In a document of long lists that made a hover
+look up the rules of most of the document again: in the ORYO gallery ~1640 of 1836 elements, 1.5 ms, for 0-16
+elements whose values changed. The style sheet index now records, per class and pseudo-class, the compounds that read
+it left of a sibling combinator or in an ancestor position, and a change dirties siblings or descendants only when
+the changing element can match one of them. Compounds with attribute or structural selectors match any element, and
+a selector inside :not() and the like that has combinators of its own turns the old behaviour back on for the sheet.
+Attribute changes and the other paths are unchanged.
+
+Fork-only. Removable when upstream RmlUi narrows its style invalidation.
+---
+--- a/Include/RmlUi/Core/Element.h
++++ b/Include/RmlUi/Core/Element.h
+@@ -646,6 +646,9 @@
+ 	enum class DirtyNodes { Self, SelfAndSiblings };
+ 	// Dirty the element style definition, including all descendants of the specified nodes.
+ 	void DirtyDefinition(DirtyNodes dirty_nodes);
++	/// Dirties the definition for a class (key ".name") or pseudo-class (key ":name") change: siblings and
++	/// descendants only when the style sheet has a selector reading the change on them.
++	void DirtyDefinitionForStateChange(const String& key);
+ 
+ 	void SetOwnerDocument(ElementDocument* document);
+ 
+@@ -713,7 +716,8 @@
+ 	bool absolute_offset_dirty;
+ 	bool rounded_main_padding_size_dirty : 1;
+ 
+-	bool dirty_definition : 1; // Implies dirty child definitions as well.
++	bool dirty_definition : 1; // Implies dirty child definitions as well, unless dirty_definition_self_only.
++	bool dirty_definition_self_only : 1; // The change that dirtied the definition cannot restyle the descendants.
+ 	bool dirty_child_definitions : 1;
+ 
+ 	bool dirty_animation : 1;
+--- a/Include/RmlUi/Core/StyleSheet.h
++++ b/Include/RmlUi/Core/StyleSheet.h
+@@ -53,6 +53,11 @@
+ 	/// Returns the compiled element definition for a given element and its hierarchy.
+ 	SharedPtr<const ElementDefinition> GetElementDefinition(const Element* element) const;
+ 
++	/// Whether changing a class (key ".name") or pseudo-class (key ":name") on the element can change which rules
++	/// apply to its siblings (siblings = true) or to its descendants: a selector reads it on a compound the element
++	/// can match, left of a sibling combinator or in an ancestor position.
++	bool ChangeAffectsOthers(const Element* element, const String& key, bool siblings) const;
++
+ 	/// Returns a list of instanced decorators from the declarations. The instances are cached for faster future retrieval.
+ 	const DecoratorPtrList& InstanceDecorators(RenderManager& render_manager, const DecoratorDeclarationList& declaration_list,
+ 		const PropertySource* decorator_source) const;
+--- a/Include/RmlUi/Core/StyleSheetTypes.h
++++ b/Include/RmlUi/Core/StyleSheetTypes.h
+@@ -78,6 +78,19 @@
+ 	// The following objects are given in prioritized order. Any nodes in the first object will not be contained in the next one and so on.
+ 	NodeIndex ids, classes, tags;
+ 	NodeList other;
++
++	// A compound selector that tests an element other than the one its rule styles: left of a sibling combinator, or
++	// in an ancestor position. any_element when its attribute or structural selectors are not checked here.
++	struct DependentCompound {
++		String tag, id;
++		StringList class_names, pseudo_class_names;
++		bool any_element = false;
++	};
++	using DependentIndex = UnorderedMap<String, Vector<DependentCompound>>;
++	// Keyed by ".class" and ":pseudo-class": the compounds that read them, left of a sibling combinator and in an
++	// ancestor position. all_dependent when a selector inside :not() and the like has combinators of its own.
++	DependentIndex sibling_dependents, descendant_dependents;
++	bool all_dependent = false;
+ };
+ } // namespace Rml
+ 
+--- a/Source/Core/Element.cpp
++++ b/Source/Core/Element.cpp
+@@ -67,7 +67,7 @@
+ Element::Element(const String& tag) :
+ 	local_stacking_context(false), local_stacking_context_forced(false), stacking_context_dirty(false), computed_values_are_default_initialized(true),
+ 	visible(true), offset_fixed(false), absolute_offset_dirty(true), rounded_main_padding_size_dirty(true), dirty_definition(false),
+-	dirty_child_definitions(false), dirty_animation(false), dirty_transition(false), dirty_transform(false), dirty_perspective(false), tag(tag),
++	dirty_definition_self_only(false), dirty_child_definitions(false), dirty_animation(false), dirty_transition(false), dirty_transform(false), dirty_perspective(false), tag(tag),
+ 	relative_offset_base(0, 0), relative_offset_position(0, 0), absolute_offset(0, 0), scroll_offset(0, 0)
+ {
+ 	RMLUI_ASSERT(tag == StringUtilities::ToLower(tag));
+@@ -252,7 +252,7 @@
+ void Element::SetClass(const String& class_name, bool activate)
+ {
+ 	if (meta->style.SetClass(class_name, activate))
+-		DirtyDefinition(DirtyNodes::SelfAndSiblings);
++		DirtyDefinitionForStateChange("." + class_name);
+ }
+ 
+ bool Element::IsClassSet(const String& class_name) const
+@@ -767,8 +767,8 @@
+ {
+ 	if (meta->style.SetPseudoClass(pseudo_class, activate, false))
+ 	{
+-		// Include siblings in case of RCSS presence of sibling combinators '+', '~'.
+-		DirtyDefinition(DirtyNodes::SelfAndSiblings);
++		// Siblings and descendants when a sibling combinator '+', '~' or a descendant selector reads it.
++		DirtyDefinitionForStateChange(":" + pseudo_class);
+ 		OnPseudoClassChange(pseudo_class, activate);
+ 	}
+ }
+@@ -2459,6 +2459,7 @@
+ 
+ void Element::DirtyDefinition(DirtyNodes dirty_nodes)
+ {
++	dirty_definition_self_only = false;
+ 	switch (dirty_nodes)
+ 	{
+ 	case DirtyNodes::Self: dirty_definition = true; break;
+@@ -2470,6 +2471,24 @@
+ 	}
+ }
+ 
++void Element::DirtyDefinitionForStateChange(const String& key)
++{
++	// Upstream dirtied the siblings and every descendant on any class or pseudo-class change, in case a selector reads
++	// it there: a hover in a long list then looked up the rules of most of the document again.
++	const StyleSheet* style_sheet = GetStyleSheet();
++	const bool siblings = !style_sheet || style_sheet->ChangeAffectsOthers(this, key, true);
++	const bool descendants = !style_sheet || style_sheet->ChangeAffectsOthers(this, key, false);
++
++	if (!dirty_definition)
++		dirty_definition_self_only = !descendants;
++	else if (descendants)
++		dirty_definition_self_only = false;
++	dirty_definition = true;
++
++	if (siblings && parent)
++		parent->dirty_child_definitions = true;
++}
++
+ void Element::UpdateDefinition()
+ {
+ 	if (dirty_definition)
+@@ -2478,8 +2497,11 @@
+ 
+ 		// Dirty definition implies all our descendent elements. Anything that can change the definition of this element can also change the
+ 		// definition of any descendants due to the presence of RCSS descendant or child combinators. In principle this also applies to sibling
+-		// combinators, but those are handled during the DirtyDefinition call.
+-		dirty_child_definitions = true;
++		// combinators, but those are handled during the DirtyDefinition call. A class or pseudo-class change that no such selector reads
++		// leaves them (dirty_definition_self_only).
++		if (!dirty_definition_self_only)
++			dirty_child_definitions = true;
++		dirty_definition_self_only = false;
+ 
+ 		GetStyle()->UpdateDefinition();
+ 	}
+@@ -2488,7 +2510,10 @@
+ 	{
+ 		dirty_child_definitions = false;
+ 		for (const ElementPtr& child : children)
++		{
+ 			child->dirty_definition = true;
++			child->dirty_definition_self_only = false;
++		}
+ 	}
+ }
+ 
+--- a/Source/Core/StyleSheet.cpp
++++ b/Source/Core/StyleSheet.cpp
+@@ -62,6 +62,36 @@
+ 	spritesheet_list.Merge(other_sheet.spritesheet_list);
+ }
+ 
++bool StyleSheet::ChangeAffectsOthers(const Element* element, const String& key, const bool siblings) const
++{
++	if (styled_node_index.all_dependent)
++		return true;
++	const StyleSheetIndex::DependentIndex& index = (siblings ? styled_node_index.sibling_dependents : styled_node_index.descendant_dependents);
++	auto it = index.find(key);
++	if (it == index.end())
++		return false;
++
++	// The changed name itself is not checked: it is being set or cleared right now.
++	const bool key_is_class = (key[0] == '.');
++	const String name = key.substr(1);
++	for (const StyleSheetIndex::DependentCompound& compound : it->second)
++	{
++		if (compound.any_element)
++			return true;
++		if (!compound.tag.empty() && compound.tag != element->GetTagName())
++			continue;
++		if (!compound.id.empty() && compound.id != element->GetId())
++			continue;
++		const bool classes_match = std::all_of(compound.class_names.begin(), compound.class_names.end(),
++			[&](const String& class_name) { return (key_is_class && class_name == name) || element->IsClassSet(class_name); });
++		const bool pseudo_classes_match = std::all_of(compound.pseudo_class_names.begin(), compound.pseudo_class_names.end(),
++			[&](const String& pseudo_class) { return (!key_is_class && pseudo_class == name) || element->IsPseudoClassSet(pseudo_class); });
++		if (classes_match && pseudo_classes_match)
++			return true;
++	}
++	return false;
++}
++
+ void StyleSheet::BuildNodeIndex()
+ {
+ 	RMLUI_ZoneScoped;
+--- a/Source/Core/StyleSheetNode.cpp
++++ b/Source/Core/StyleSheetNode.cpp
+@@ -131,10 +131,69 @@
+ 		}
+ 	}
+ 
++	// Record this compound where a class or state change on an element it matches can restyle other elements.
++	if (parent)
++	{
++		const bool sibling_position = std::any_of(children.begin(), children.end(), [](const UniquePtr<StyleSheetNode>& child) {
++			return child->selector.combinator == SelectorCombinator::NextSibling || child->selector.combinator == SelectorCombinator::SubsequentSibling;
++		});
++		const bool ancestor_position = std::any_of(children.begin(), children.end(), [](const UniquePtr<StyleSheetNode>& child) {
++			return child->selector.combinator == SelectorCombinator::Descendant || child->selector.combinator == SelectorCombinator::Child;
++		});
++		if (sibling_position || ancestor_position)
++			AddDependentCompound(styled_node_index, sibling_position, ancestor_position);
++	}
++	// A selector inside :not() and the like that has combinators reads other elements in ways not recorded here.
++	for (const StructuralSelector& structural : selector.structural_selectors)
++	{
++		if (!structural.selector_tree)
++			continue;
++		for (const StyleSheetNode* leaf : structural.selector_tree->leafs)
++			if (leaf->parent && leaf->parent->parent)
++				styled_node_index.all_dependent = true;
++	}
++
+ 	for (auto& child : children)
+ 		child->BuildIndex(styled_node_index);
+ }
+ 
++void StyleSheetNode::AddDependentCompound(StyleSheetIndex& styled_node_index, const bool sibling_position, const bool ancestor_position) const
++{
++	StyleSheetIndex::DependentCompound compound;
++	compound.tag = selector.tag;
++	compound.id = selector.id;
++	compound.class_names = selector.class_names;
++	compound.pseudo_class_names = selector.pseudo_class_names;
++	compound.any_element = !selector.attributes.empty() || !selector.structural_selectors.empty();
++
++	// The names it reads: its own, and those of the selectors inside :not() and the like.
++	StringList keys;
++	for (const String& class_name : selector.class_names)
++		keys.push_back("." + class_name);
++	for (const String& pseudo_class : selector.pseudo_class_names)
++		keys.push_back(":" + pseudo_class);
++	for (const StructuralSelector& structural : selector.structural_selectors)
++	{
++		if (!structural.selector_tree)
++			continue;
++		for (const StyleSheetNode* leaf : structural.selector_tree->leafs)
++		{
++			for (const String& class_name : leaf->selector.class_names)
++				keys.push_back("." + class_name);
++			for (const String& pseudo_class : leaf->selector.pseudo_class_names)
++				keys.push_back(":" + pseudo_class);
++		}
++	}
++
++	for (const String& key : keys)
++	{
++		if (sibling_position)
++			styled_node_index.sibling_dependents[key].push_back(compound);
++		if (ancestor_position)
++			styled_node_index.descendant_dependents[key].push_back(compound);
++	}
++}
++
+ int StyleSheetNode::GetSpecificity() const
+ {
+ 	return specificity;
+--- a/Source/Core/StyleSheetNode.h
++++ b/Source/Core/StyleSheetNode.h
+@@ -50,6 +50,8 @@
+ 
+ private:
+ 	void CalculateAndSetSpecificity();
++	// Adds this compound to the index of those that restyle other elements, under every name it reads.
++	void AddDependentCompound(StyleSheetIndex& styled_node_index, bool sibling_position, bool ancestor_position) const;
+ 
+ 	// Match an element to the local node requirements.
+ 	inline bool Match(const Element* element, const Element* scope) const;

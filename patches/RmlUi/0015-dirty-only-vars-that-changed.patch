@@ -1,0 +1,142 @@
+From: ORYO (fork-only)
+Subject: [PATCH] Dirty only the var() declarations that read a changed custom property
+
+When a custom property changed (a :hover rule setting --ico, say), patch 0010 dirtied every declaration that uses
+var() on the element and everything below it. A theme that gives borders and heights through var() then laid the
+whole document out again on every hover, focus or press: 6-8 ms frames in the ORYO gallery. Now only the
+declarations that read one of the changed custom properties are dirtied: directly, in a fallback, or through the
+value of another custom property. 300 focus changes over 1500 rows with border: 1px var(--frame) took 7.55 s
+before and 1.15 s after (0.98 s with a plain border).
+
+Fork-only, with 0010. Removable when upstream RmlUi has custom properties of its own.
+---
+--- a/Source/Core/ElementStyle.cpp
++++ b/Source/Core/ElementStyle.cpp
+@@ -24,7 +24,7 @@
+ 
+ namespace Rml {
+ 
+-static bool CustomPropertiesDiffer(const ElementDefinition* a, const ElementDefinition* b);
++static void CollectChangedCustomProperties(const ElementDefinition* a, const ElementDefinition* b, SmallUnorderedSet<String>& changed);
+ 
+ inline PseudoClassState operator|(PseudoClassState lhs, PseudoClassState rhs)
+ {
+@@ -182,13 +182,14 @@
+ 			TransitionPropertyChanges(element, changed_properties, inline_properties, definition.get(), new_definition.get());
+ 		}
+ 
+-		const bool custom_changed = CustomPropertiesDiffer(definition.get(), new_definition.get());
++		SmallUnorderedSet<String> custom_changed;
++		CollectChangedCustomProperties(definition.get(), new_definition.get(), custom_changed);
+ 
+ 		definition = new_definition;
+ 
+ 		DirtyProperties(changed_properties);
+-		if (custom_changed)
+-			DirtyVarPropertiesRecursive();
++		if (!custom_changed.empty())
++			DirtyVarPropertiesRecursive(custom_changed);
+ 	}
+ }
+ 
+@@ -425,34 +426,75 @@
+ void ElementStyle::SetCustomProperty(const String& name, const Property& property)
+ {
+ 	inline_properties.SetCustomProperty(name, property);
+-	DirtyVarPropertiesRecursive();
++	SmallUnorderedSet<String> changed;
++	changed.insert(name);
++	DirtyVarPropertiesRecursive(changed);
+ }
+ 
+-void ElementStyle::DirtyVarPropertiesRecursive()
++// Whether text reads one of the named custom properties through var(): directly, in a fallback, or through the value
++// of another custom property as the element sees it, which is how SubstituteVars resolves it. A chain deeper than
++// SubstituteVars follows counts as reading them, so the declaration is computed again and fails as before.
++static bool ReadsCustomProperty(const ElementStyle& style, const String& text, const SmallUnorderedSet<String>& names, int depth)
+ {
+-	resolved_vars.clear();
+-	DirtyPropertiesWithUnits(Unit::UNRESOLVED);
++	if (depth > 16)
++		return true;
++
++	for (size_t start = FindVar(text, 0); start != String::npos; start = FindVar(text, start + 4))
++	{
++		size_t end = start + 4;
++		while (end < text.size() && text[end] != ',' && text[end] != ')')
++			end++;
++		const String name = StringUtilities::StripWhitespace(text.substr(start + 4, end - start - 4));
++		if (names.find(name) != names.end())
++			return true;
++		const Property* custom = style.GetCustomProperty(name);
++		if (custom && ReadsCustomProperty(style, custom->Get<String>(), names, depth + 1))
++			return true;
++	}
++	return false;
++}
++
++void ElementStyle::DirtyVarPropertiesRecursive(const SmallUnorderedSet<String>& changed)
++{
++	// Only the declarations that read a changed custom property: dirtying every var() declaration made a hover that
++	// changed an icon colour lay out the document again, through the layout properties (border widths, heights) that
++	// the theme also gives through var().
++	bool dirtied = false;
++	for (auto it = Iterate(); !it.AtEnd(); ++it)
++	{
++		auto name_property_pair = *it;
++		const Property& property = name_property_pair.second;
++		if (property.unit == Unit::UNRESOLVED && ReadsCustomProperty(*this, property.Get<String>(), changed, 0))
++		{
++			DirtyProperty(name_property_pair.first);
++			dirtied = true;
++		}
++	}
++	if (dirtied)
++		resolved_vars.clear();
+ 
+ 	const int num_children = element->GetNumChildren(true);
+ 	for (int i = 0; i < num_children; ++i)
+-		element->GetChild(i)->GetStyle()->DirtyVarPropertiesRecursive();
++		element->GetChild(i)->GetStyle()->DirtyVarPropertiesRecursive(changed);
+ }
+ 
+-// Whether two definitions give different custom properties, which everything below may read through var().
+-static bool CustomPropertiesDiffer(const ElementDefinition* a, const ElementDefinition* b)
++// Adds the custom properties two definitions give differently (set in one only, or to different values) to changed.
++static void CollectChangedCustomProperties(const ElementDefinition* a, const ElementDefinition* b, SmallUnorderedSet<String>& changed)
+ {
+ 	static const UnorderedMap<String, Property> none;
+ 	const UnorderedMap<String, Property>& left = a ? a->GetProperties().GetCustomProperties() : none;
+ 	const UnorderedMap<String, Property>& right = b ? b->GetProperties().GetCustomProperties() : none;
+-	if (left.size() != right.size())
+-		return true;
+ 	for (const auto& pair : left)
+ 	{
+ 		auto other = right.find(pair.first);
+ 		if (other == right.end() || other->second.Get<String>() != pair.second.Get<String>())
+-			return true;
++			changed.insert(pair.first);
++	}
++	for (const auto& pair : right)
++	{
++		if (left.find(pair.first) == left.end())
++			changed.insert(pair.first);
+ 	}
+-	return false;
+ }
+ 
+ const PropertyMap& ElementStyle::GetLocalStyleProperties() const
+--- a/Source/Core/ElementStyle.h
++++ b/Source/Core/ElementStyle.h
+@@ -97,8 +97,9 @@
+ 	const Property* GetCustomProperty(const String& name) const;
+ 	/// Sets a custom property inline, as the style attribute does.
+ 	void SetCustomProperty(const String& name, const Property& property);
+-	/// Dirties every property here and below that uses var(), for when a custom property it may read has changed.
+-	void DirtyVarPropertiesRecursive();
++	/// Dirties the properties here and below whose var() reads one of the named custom properties, directly or through
++	/// another custom property, for when those have changed.
++	void DirtyVarPropertiesRecursive(const SmallUnorderedSet<String>& changed);
+ 
+ 	/// Mark inherited properties dirty.
+ 	/// Inherited properties will automatically be set when parent inherited properties are changed. However,
