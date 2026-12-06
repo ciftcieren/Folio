@@ -373,11 +373,24 @@ std::vector<std::string> App::DiscoverEventCallbacks() const
 {
 	std::vector<std::string> names;
 
-	std::ifstream file(fs::path(root) / fs::path(document_path).relative_path());
-	if (!file)
+	const auto read = [this](const std::string& path) -> std::string
+	{
+		std::ifstream file(fs::path(root) / fs::path(path).relative_path());
+		return file ? std::string((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>()) : std::string();
+	};
+	std::string text = read(document_path);
+	if (text.empty())
 		return names;
 
-	const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+	// A template the document links (<link type="text/template" href="...">) carries data events of its own, run
+	// against the document's model, so its callbacks are the document's too.
+	static const std::regex template_link(R"RX(<link\s+type\s*=\s*"text/template"\s+href\s*=\s*"([^"]*)")RX");
+	std::vector<std::string> templates;
+	for (std::sregex_iterator it(text.begin(), text.end(), template_link), end; it != end; ++it)
+		templates.push_back((*it)[1].str());
+	for (const std::string& path : templates)
+		text += read(path);
+
 	static const std::regex attribute(R"RX(data-event-[a-z]+\s*=\s*"([^"]*)")RX");
 	// A statement that starts with a name and calls it, with or without arguments. An assignment
 	// such as 'bOpen = false' is not a callback.
