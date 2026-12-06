@@ -500,6 +500,21 @@ void SFolioCanvas::Tick(const FGeometry& AllottedGeometry, const double InCurren
 	const bool bUpdated = Host.Update(InDeltaTime, ScaleFor(AllottedGeometry),
 		RenderScale * ContextToLocal(AllottedGeometry));
 
+	// An update RmlUi asked for itself (smooth scrolling, an animation, the caret) changes what is drawn without going
+	// through MarkDirty, so inside an invalidation root its paint has to be asked for here or the frame shows the old
+	// picture until the next input. Outside one Slate paints every frame and this costs nothing. An update caused only
+	// by pointer moves that changed nothing visible keeps the last paint: a whole-document repaint per mouse move was
+	// the largest cost of moving the pointer over a document.
+	const bool bRepaint = bUpdated && Host.LastUpdateChangedVisuals();
+	if (bRepaint)
+	{
+		Invalidate(EInvalidateWidgetReason::Paint);
+	}
+	else if (bUpdated && Folio::InvalidationTracing())
+	{
+		UE_LOG(LogFolio, Display, TEXT("folio invalidation: kept the last paint, the pointer moves changed nothing visible"));
+	}
+
 	if (bSizeToContent)
 	{
 		UpdateContentSize(AllottedGeometry);
@@ -527,7 +542,7 @@ void SFolioCanvas::Tick(const FGeometry& AllottedGeometry, const double InCurren
 
 	// A supersampled surface reads this to decide whether the target it already has is still this
 	// document, so a frame that changed nothing does not rasterise it again.
-	if (bUpdated)
+	if (bRepaint)
 	{
 		bSurfaceDirty = true;
 	}
@@ -940,7 +955,16 @@ FReply SFolioCanvas::OnMouseMove(const FGeometry& MyGeometry, const FPointerEven
 	LastMousePosition = Position;
 	LastMouseModifiers = Modifiers;
 
-	MarkDirty(TEXT("mouse move"));
+	// With no button held a move only changes hover, so it asks for an update and the update decides whether the
+	// picture changed. A held button may be dragging, which always repaints.
+	if (MouseEvent.GetPressedButtons().Num() > 0)
+	{
+		MarkDirty(TEXT("mouse drag"));
+	}
+	else
+	{
+		Host.MarkPointerMoved();
+	}
 	Context->ProcessMouseMove(Position.X, Position.Y, Modifiers);
 
 	return FReply::Unhandled();

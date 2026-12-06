@@ -1,0 +1,115 @@
+From: ORYO (fork-only)
+Subject: [PATCH] Context visual revision: a count of changes to what the context draws
+
+RmlUi has no way to say whether an update changed the picture, so a host that paints only on change (Folio inside a
+Slate invalidation root) repainted the whole document for every pointer move, even over empty space: 0.5 ms a move
+in an optimised build, 1.3 ms in a debug one, for the ORYO gallery. Context::GetVisualRevision() now goes up when a
+computed property changes, a document lays out or is positioned, or a scroll offset changes, which is everything that
+changes what an element draws. A host compares two reads; equal means a render would draw the same.
+
+Fork-only. Removable when upstream RmlUi reports render changes itself.
+---
+--- a/Include/RmlUi/Core/Context.h
++++ b/Include/RmlUi/Core/Context.h
+@@ -291,6 +291,13 @@
+ 	/// @return Time until the next update is expected.
+ 	double GetNextUpdateDelay() const;
+ 
++	/// A count that goes up whenever something changes what this context draws: a computed property, a layout, a
++	/// document's position or a scroll offset. Two equal reads mean a render would draw the same as before, so a
++	/// host that keeps the last render can skip the next one, as after pointer moves that changed nothing.
++	uint64_t GetVisualRevision() const;
++	/// Records a change to what this context draws. Called by the elements; for a change made outside them.
++	void NoteVisualChange();
++
+ protected:
+ 	void Release() override;
+ 
+@@ -388,6 +395,8 @@
+ 	// See RequestNextUpdate() and NextUpdateRequested() for details.
+ 	double next_update_timeout = 0;
+ 
++	uint64_t visual_revision = 0;
++
+ 	// Internal callback for when an element is detached or removed from the hierarchy.
+ 	void OnElementDetach(Element* element);
+ 	// Internal callback for when a new element gains focus.
+--- a/Source/Core/Context.cpp
++++ b/Source/Core/Context.cpp
+@@ -1624,4 +1624,14 @@
+ 	return next_update_timeout;
+ }
+ 
++uint64_t Context::GetVisualRevision() const
++{
++	return visual_revision;
++}
++
++void Context::NoteVisualChange()
++{
++	visual_revision++;
++}
++
+ } // namespace Rml
+--- a/Source/Core/Element.cpp
++++ b/Source/Core/Element.cpp
+@@ -167,7 +167,11 @@
+ 		// Computed values are just calculated and can safely be used in OnPropertyChange.
+ 		// However, new properties set during this call will not be available until the next update loop.
+ 		if (!dirty_properties.Empty())
++		{
++			if (Context* context = GetContext())
++				context->NoteVisualChange();
+ 			OnPropertyChange(dirty_properties);
++		}
+ 	}
+ }
+ 
+@@ -963,6 +967,8 @@
+ 	if (new_offset != scroll_offset.x)
+ 	{
+ 		scroll_offset.x = new_offset;
++		if (Context* context = GetContext())
++			context->NoteVisualChange();
+ 		meta->scroll.UpdateScrollbar(ElementScroll::HORIZONTAL);
+ 		DirtyAbsoluteOffset();
+ 
+@@ -981,6 +987,8 @@
+ 	if (new_offset != scroll_offset.y)
+ 	{
+ 		scroll_offset.y = new_offset;
++		if (Context* context = GetContext())
++			context->NoteVisualChange();
+ 		meta->scroll.UpdateScrollbar(ElementScroll::VERTICAL);
+ 		DirtyAbsoluteOffset();
+ 
+@@ -3045,6 +3053,8 @@
+ 	if (new_scroll_offset != scroll_offset)
+ 	{
+ 		scroll_offset = new_scroll_offset;
++		if (Context* context = GetContext())
++			context->NoteVisualChange();
+ 		DirtyAbsoluteOffset();
+ 	}
+ 
+--- a/Source/Core/ElementDocument.cpp
++++ b/Source/Core/ElementDocument.cpp
+@@ -495,6 +495,9 @@
+ 		RMLUI_ZoneScoped;
+ 		RMLUI_ZoneText(source_url.c_str(), source_url.size());
+ 
++		if (context)
++			context->NoteVisualChange();
++
+ 		Vector2f containing_block(0, 0);
+ 		if (GetParentNode() != nullptr)
+ 			containing_block = GetParentNode()->GetBox().GetSize();
+@@ -514,6 +517,8 @@
+ 		RMLUI_ZoneScoped;
+ 
+ 		position_dirty = false;
++		if (context)
++			context->NoteVisualChange();
+ 
+ 		Element* root = GetParentNode();
+ 
