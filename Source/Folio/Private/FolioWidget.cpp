@@ -27,6 +27,12 @@ TSharedRef<SWidget> UFolioWidget::RebuildWidget()
 		return SNullWidget::NullWidget;
 	}
 
+	// The document kept from before the last release (bKeepDocumentWhenReleased): the same canvas, nothing reloaded.
+	if (Canvas.IsValid())
+	{
+		return Canvas.ToSharedRef();
+	}
+
 	// Built with no document on purpose. A document resolves its bindings as it loads, so every model
 	// has to exist first; passing the path here would load it before ApplyBindings could run and every
 	// binding would render as literal braces.
@@ -101,6 +107,12 @@ void UFolioWidget::SynchronizeProperties()
 void UFolioWidget::ReleaseSlateResources(const bool bReleaseChildren)
 {
 	Super::ReleaseSlateResources(bReleaseChildren);
+
+	// Kept for the next build, unless the widget itself is going.
+	if (bKeepDocumentWhenReleased && Canvas.IsValid() && !HasAnyFlags(RF_BeginDestroyed | RF_FinishDestroyed) && !IsUnreachable())
+	{
+		return;
+	}
 
 	if (RevealHandle.IsValid() && FFolioModule::IsAvailable())
 	{

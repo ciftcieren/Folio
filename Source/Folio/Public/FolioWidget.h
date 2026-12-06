@@ -116,6 +116,17 @@ public:
 	bool bPassThroughEmptySpace = false;
 
 	/**
+	 * Whether the loaded document outlives the widget's Slate.
+	 *
+	 * For a screen that closes and opens again, like a menu on a CommonUI layer: the layer releases a closed
+	 * screen's Slate, which destroyed its document, so every opening loaded and laid it out again. Kept, the
+	 * same canvas comes back with the document as it was and only what changed meanwhile updates. The
+	 * document goes with the widget itself.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Folio")
+	bool bKeepDocumentWhenReleased = false;
+
+	/**
 	 * How much dp follows the viewport.
 	 *
 	 * 1 is Unreal's UI scale, so the document keeps the same fraction of the screen at every
