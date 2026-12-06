@@ -6,6 +6,7 @@
 
 #include "FolioCore/FolioTextElement.h"
 #include "FolioTextures.h"
+#include "FolioThreading.h"
 #include "SFolioCanvas.h"
 
 #include <RmlUi/Core/Element.h>
@@ -129,6 +130,8 @@ void UFolioWidget::LoadDocument(const FString& InDocumentPath)
 
 bool UFolioWidget::BindViewModel(const FString& ModelName, UObject* Source, const bool bPollEveryFrame)
 {
+	FOLIO_RML_SCOPE();
+
 	if (ModelName.IsEmpty() || !Source)
 	{
 		return false;
@@ -183,6 +186,8 @@ bool UFolioWidget::BindViewModel(const FString& ModelName, UObject* Source, cons
 
 bool UFolioWidget::SetElementProperty(const FString& ElementId, const FString& Property, const FString& Value)
 {
+	FOLIO_RML_SCOPE();
+
 	if (!Canvas.IsValid())
 	{
 		return false;
@@ -384,6 +389,8 @@ bool UFolioWidget::GetElementRect(const FString& ElementId, FVector2D& TopLeft, 
 
 bool UFolioWidget::ScrollElement(const FString& ElementId, const float Fraction)
 {
+	FOLIO_RML_SCOPE();
+
 	Rml::ElementDocument* Document = Canvas.IsValid() ? Canvas->GetDocument() : nullptr;
 	if (!Document)
 	{
@@ -404,6 +411,8 @@ bool UFolioWidget::ScrollElement(const FString& ElementId, const float Fraction)
 
 bool UFolioWidget::FocusElement(const FString& ElementId, const bool bVisible)
 {
+	FOLIO_RML_SCOPE();
+
 	if (!Canvas.IsValid())
 	{
 		return false;

@@ -37,6 +37,7 @@ Two habits cover it:
 | **[Line graphs](line_graph.md)** | `<line-graph>`: a smooth, per-point coloured line for live readings, with a dot on the newest and an average line. |
 | **[Paths](path.md)** | `<path>`: SVG path data stroked and filled, with joins, caps and arcs, bound to data for gauges and needles. |
 | **[Scales](scale.md)** | `<scale>`: a gauge's ticks and numbers along a line or an arc, from a range and a step. |
+| **[Web pages](web.md)** | `<web>`: a live web page players can click, type into and right-click, with a mouse or a gamepad. |
 | **[Flipbooks](flipbook.md)** | `<flipbook>`: an image that plays its frames, on its own or paused, seeked and driven from game data. |
 | **[Animation](animation.md)** | Transitions, keyframes, and what is cheap to animate. |
 | **[The shader decorator](shader_decorator.md)** | Additive blending, scanlines and sweeps: the effects RCSS has no syntax for. |
@@ -98,8 +99,10 @@ Two habits cover it:
 | **[The coloured screen edge](tutorials/screen_edge.md)** | Standing in fire, taking a hit, running on low health: an inset box-shadow is the whole effect, states cross-fade while events animate, then bake the lot to textures, because a full-screen layer costs a render target every frame. |
 | **[A weapon falloff graph](tutorials/weapon_falloff.md)** | A `<line-graph>` fed from a mock JSON file, then from game code. |
 | **[A stamina wheel](tutorials/stamina_wheel.md)** | Stamina represented on a wheel, with partial, extra and temporary wheels. |
+| **[A loading screen that keeps moving](tutorials/loading_screen.md)** | Handing a Folio document to the movie player through `SFolioMirror`, so it animates while a map load blocks the game thread. Not in Play In Editor, where the movie player is off. |
 | **[A skill tree](tutorials/skill_tree.md)** | Skills joined by lines that light as they are learned, a pane for the focused skill, and the rules that unlock the next tier. |
 | **[A sprite that copies the player](tutorials/sprite_hud.md)** | A pixel-art character on an angled HUD panel that walks, runs, jumps, ducks and skids with the player: packing frames, a bound `<flipbook>`, and picking the clip from character movement. |
+| **[A web browser on an in-game computer](tutorials/web_terminal.md)** | A `<web>` page on a world surface, with bookmarks, a title and address bar the page fills in, and a message when a page fails to load. |
 
 ## Reference
 

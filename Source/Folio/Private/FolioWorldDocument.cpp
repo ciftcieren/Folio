@@ -8,6 +8,7 @@
 #include "FolioRenderInterface.h"
 #include "FolioRmlUi.h"
 #include "FolioSettings.h"
+#include "FolioThreading.h"
 #include "FolioWorldPass.h"
 #include "SFolioWorldFocus.h"
 
@@ -59,6 +60,11 @@ namespace
 	constexpr int32 SurfaceSizeStep = 128;
 
 	/** Shift, control and alt as RmlUi wants them, taken from the keyboard rather than from an event. */
+	FModifierKeysState CurrentModifierKeys()
+	{
+		return FSlateApplication::IsInitialized() ? FSlateApplication::Get().GetModifierKeys() : FModifierKeysState();
+	}
+
 	int32 CurrentModifiers()
 	{
 		return FSlateApplication::IsInitialized()
@@ -239,6 +245,8 @@ void UFolioWorldDocument::OnUnregister()
 void UFolioWorldDocument::TickComponent(const float DeltaTime, const ELevelTick TickType,
 	FActorComponentTickFunction* ThisTickFunction)
 {
+	FOLIO_RML_SCOPE();
+
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
 
 	if (!Host.IsValid())
@@ -378,6 +386,7 @@ void UFolioWorldDocument::MovePointer(const FVector2D SurfaceUV)
 	Pointer = Position;
 	Host->MarkDirty(TEXT("pointer move"));
 	Context->ProcessMouseMove(Position.X, Position.Y, CurrentModifiers());
+	Host->GetRawInput().PointerMove(*Context, FVector2f(Position), CurrentModifierKeys());
 }
 
 bool UFolioWorldDocument::MovePointerAlong(const FVector Origin, const FVector Direction,
@@ -470,6 +479,7 @@ void UFolioWorldDocument::ClearPointer()
 		// Without this the last hovered element keeps :hover indefinitely.
 		Host->MarkDirty(TEXT("pointer leave"));
 		Context->ProcessMouseLeave();
+		Host->GetRawInput().PointerLeave();
 	}
 }
 
@@ -495,6 +505,8 @@ void UFolioWorldDocument::PressPointer(const FKey Button)
 
 	Host->MarkDirty(TEXT("pointer down"));
 	Context->ProcessMouseButtonDown(Index, CurrentModifiers());
+	Host->GetRawInput().PointerButton(*Context, FVector2f(Pointer.GetValue()), Button, /*bDown*/ true,
+		/*bDoubleClick*/ false, CurrentModifierKeys());
 }
 
 void UFolioWorldDocument::ReleasePointer(const FKey Button)
@@ -517,6 +529,8 @@ void UFolioWorldDocument::ReleasePointer(const FKey Button)
 	// than leaving the document believing a button is held.
 	Host->MarkDirty(TEXT("pointer up"));
 	Context->ProcessMouseButtonUp(Index, CurrentModifiers());
+	Host->GetRawInput().PointerButton(*Context, FVector2f(Pointer.Get(FIntPoint::ZeroValue)), Button,
+		/*bDown*/ false, /*bDoubleClick*/ false, CurrentModifierKeys());
 }
 
 void UFolioWorldDocument::ScrollPointer(const float Lines)
@@ -524,6 +538,13 @@ void UFolioWorldDocument::ScrollPointer(const float Lines)
 	if (Rml::Context* Context = Host.IsValid() ? Host->GetContext() : nullptr)
 	{
 		Host->MarkDirty(TEXT("pointer wheel"));
+
+		// Lines here run down, as RmlUi counts them; a raw element is given Slate's sign.
+		if (Pointer.IsSet() && Host->GetRawInput().PointerWheel(*Context, FVector2f(Pointer.GetValue()), -Lines,
+			CurrentModifierKeys()))
+		{
+			return;
+		}
 		Context->ProcessMouseWheel(Lines, CurrentModifiers());
 	}
 }
@@ -952,6 +973,8 @@ FIntPoint UFolioWorldDocument::DesiredSurfaceSize() const
 
 void UFolioWorldDocument::RenderToSurface(const FIntPoint Size)
 {
+	FOLIO_RML_SCOPE();
+
 	Rml::Context* Context = Host->GetContext();
 	FFolioRenderInterface* Renderer = FFolioModule::Get().GetRenderInterface();
 	if (!Context || !Renderer || Size.X <= 0 || Size.Y <= 0)

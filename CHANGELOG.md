@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+* A tutorial puts a web page on a computer in the level, with bookmarks and a title bar. See [docs/tutorials/web_terminal.md](docs/tutorials/web_terminal.md)
+
+## 1.22.0
+* A loading screen can show changing values from the game during a load. `SFolioMirror` calls `OnTick` before each frame it draws, and with `TickDataModels` the document reads its bound models on that thread too. See [docs/tutorials/loading_screen.md](docs/tutorials/loading_screen.md#4-feed-it-data-during-the-load-optional)
+
+## 1.21.0
+* `<web>` shows a live web page in a document, on screen or on a world surface. Players can use it with a mouse, keyboard or gamepad, and right-clicking shows a menu. A page's `alert`, `confirm` and `prompt` appear as Folio dialogs. Your game needs to depend on the `WebBrowser` module. See [docs/web.md](docs/web.md)
+
+## 1.20.0
+* A loading screen can keep animating while a map loads. `SFolioMirror` gives a document to Unreal's movie player, which draws it on a thread of its own while the game thread is blocked. This does not work in Play In Editor, where the movie player is off. See [docs/tutorials/loading_screen.md](docs/tutorials/loading_screen.md)
+* Markup can read the members of a bound struct property by name, such as `{{ Slider.Value }}`
+* In Play In Editor, an input prompt for Escape shows Shift+Esc, because Escape stops the session there
+* A stick or trigger the game has claimed no longer also moves focus in the document
+
 ## 1.19.0
 * Fixed Folio Studio freezing each time you stop typing when a document draws large images: an edit no longer decodes every image again
 * `uipreview` and Studio's **Problems** warn with `W-PERF-OVERSIZEDIMAGE` when a PNG is far larger than the document ever draws it, and name the size that is enough. **Resize...** on the row in **Problems** shrinks the file in place. See [docs/performance_profiling.md](docs/performance_profiling.md)

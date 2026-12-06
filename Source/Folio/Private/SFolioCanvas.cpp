@@ -13,6 +13,7 @@
 #include "FolioNavigation.h"
 #include "FolioUiSounds.h"
 #include "FolioRmlUi.h"
+#include "FolioThreading.h"
 #include "Engine/TextureRenderTarget2D.h"
 #include "Framework/Application/SlateApplication.h"
 #include "FolioImeBridge.h"
@@ -162,6 +163,8 @@ void SFolioCanvas::Construct(const FArguments& InArgs)
 
 SFolioCanvas::~SFolioCanvas()
 {
+	FOLIO_RML_SCOPE();
+
 	LiveCanvases.RemoveSingleSwap(this);
 	FFolioModule::Get().OnInputDeviceChanged().Remove(DeviceChanged);
 	Sounds.Detach();
@@ -460,17 +463,29 @@ void SFolioCanvas::Tick(const FGeometry& AllottedGeometry, const double InCurren
 {
 	SPanel::Tick(AllottedGeometry, InCurrentTime, InDeltaTime);
 
+	FOLIO_RML_SCOPE();
+
 	if (!Host.IsValid())
 	{
 		return;
 	}
 
-	KeepFocus();
+	// Ticked from SFolioMirror on the movie player's thread, everything that reaches into Slate's focus
+	// or a bound UObject waits for the game thread. The document's own motion carries on.
+	const bool bGameThread = IsInGameThread();
+
+	if (bGameThread)
+	{
+		KeepFocus();
+	}
 
 	UpdateContextSize(AllottedGeometry);
 
 	// Before the context update, so a value read this frame lays out this frame.
-	Host.TickDataModels();
+	if (bGameThread)
+	{
+		Host.TickDataModels();
+	}
 
 	if (bFilterAnimating)
 	{
@@ -479,7 +494,7 @@ void SFolioCanvas::Tick(const FGeometry& AllottedGeometry, const double InCurren
 
 	// A held stick becomes repeated presses here, where there is a clock. Suppressed while a text field
 	// has focus, for the same reason letters are not directions there.
-	if (!IsTakingText())
+	if (bGameThread && !IsTakingText())
 	{
 		if (const Rml::Input::KeyIdentifier Nav = Analog.Advance(InDeltaTime);
 			Nav != Rml::Input::KI_UNKNOWN)
@@ -527,12 +542,15 @@ void SFolioCanvas::Tick(const FGeometry& AllottedGeometry, const double InCurren
 	// Not conditional on holding Slate focus. A screen that has only just come up has often not been
 	// handed it yet, and every one of those was a screen the player had to press a direction at before
 	// anything on it lit up.
-	if (bInteractive)
+	if (bInteractive && bGameThread)
 	{
 		FocusFirstElement();
 	}
 
-	UpdateAccessibility(bUpdated, AllottedGeometry);
+	if (bGameThread)
+	{
+		UpdateAccessibility(bUpdated, AllottedGeometry);
+	}
 
 	// After the update, so an edit made by typing this frame reaches the IME's copy of the field.
 	if (Ime.IsValid())
@@ -684,6 +702,8 @@ int32 SFolioCanvas::OnPaint(const FPaintArgs& Args, const FGeometry& AllottedGeo
 	TRACE_CPUPROFILER_EVENT_SCOPE(Folio_Render);
 	SCOPE_CYCLE_COUNTER(STAT_FolioRender);
 
+	FOLIO_RML_SCOPE();
+
 	Rml::Context* Context = Host.GetContext();
 	if (!Context)
 	{
@@ -736,7 +756,10 @@ int32 SFolioCanvas::OnPaint(const FPaintArgs& Args, const FGeometry& AllottedGeo
 	 * only the target it lands in is denser. Text goes further and skips the target altogether: see
 	 * DrawDeferredFields.
 	 */
-	if (SupersamplingNow())
+	// Off the game thread the document draws straight to the screen: the supersampling target is a
+	// UObject made and resolved on the game thread.
+	const bool bGameThread = IsInGameThread();
+	if (SupersamplingNow() && bGameThread)
 	{
 		const FIntPoint TargetSize(ContextSize.X * Supersample, ContextSize.Y * Supersample);
 
@@ -883,8 +906,11 @@ int32 SFolioCanvas::OnPaint(const FPaintArgs& Args, const FGeometry& AllottedGeo
 	bFilterAnimating = Renderer->TakeAnimatedFilterDrawn();
 	Renderer->EndFrame();
 
-	PaintAccessibility(Args, AllottedGeometry, CullingRect, OutDrawElements, LayerId, InWidgetStyle,
-		bParentEnabled);
+	if (bGameThread)
+	{
+		PaintAccessibility(Args, AllottedGeometry, CullingRect, OutDrawElements, LayerId, InWidgetStyle,
+			bParentEnabled);
+	}
 
 	return FMath::Max(LayerId, Renderer->GetMaxLayerId());
 }
@@ -966,6 +992,7 @@ FReply SFolioCanvas::OnMouseMove(const FGeometry& MyGeometry, const FPointerEven
 		Host.MarkPointerMoved();
 	}
 	Context->ProcessMouseMove(Position.X, Position.Y, Modifiers);
+	Host.GetRawInput().PointerMove(*Context, Local, MouseEvent.GetModifierKeys());
 
 	return FReply::Unhandled();
 }
@@ -994,6 +1021,8 @@ FReply SFolioCanvas::OnMouseButtonDown(const FGeometry& MyGeometry, const FPoint
 	const int32 Modifiers = Folio::ToRmlModifiers(MouseEvent.GetModifierKeys());
 	Context->ProcessMouseMove(FMath::RoundToInt(Local.X), FMath::RoundToInt(Local.Y), Modifiers);
 	const bool bHitNothing = Context->ProcessMouseButtonDown(Button, Modifiers);
+	Host.GetRawInput().PointerButton(*Context, Local, MouseEvent.GetEffectingButton(), /*bDown*/ true,
+		bDoubleClicking, MouseEvent.GetModifierKeys());
 
 	// A release that went to the game under capture never comes back here, so a stale entry is cleared
 	// on the next press this canvas claims.
@@ -1028,6 +1057,7 @@ FReply SFolioCanvas::OnMouseButtonDown(const FGeometry& MyGeometry, const FPoint
 
 FReply SFolioCanvas::OnMouseButtonDoubleClick(const FGeometry& MyGeometry, const FPointerEvent& MouseEvent)
 {
+	TGuardValue<bool> Double(bDoubleClicking, true);
 	return OnMouseButtonDown(MyGeometry, MouseEvent);
 }
 
@@ -1049,6 +1079,8 @@ FReply SFolioCanvas::OnMouseButtonUp(const FGeometry& MyGeometry, const FPointer
 	const int32 Modifiers = Folio::ToRmlModifiers(MouseEvent.GetModifierKeys());
 	Context->ProcessMouseMove(FMath::RoundToInt(Local.X), FMath::RoundToInt(Local.Y), Modifiers);
 	Context->ProcessMouseButtonUp(Button, Modifiers);
+	Host.GetRawInput().PointerButton(*Context, Local, MouseEvent.GetEffectingButton(), /*bDown*/ false,
+		/*bDoubleClick*/ false, MouseEvent.GetModifierKeys());
 
 	if (PassedPresses.Remove(MouseEvent.GetEffectingButton()) > 0)
 	{
@@ -1069,6 +1101,12 @@ FReply SFolioCanvas::OnMouseWheel(const FGeometry& MyGeometry, const FPointerEve
 	if (!Context)
 	{
 		return FReply::Unhandled();
+	}
+
+	if (Host.GetRawInput().PointerWheel(*Context, ToContextSpace(MyGeometry, MouseEvent), MouseEvent.GetWheelDelta(),
+		MouseEvent.GetModifierKeys()))
+	{
+		return FReply::Handled();
 	}
 
 	// RmlUi scrolls by lines with positive meaning down, which is the opposite sign to Slate.
@@ -1095,6 +1133,7 @@ void SFolioCanvas::OnMouseLeave(const FPointerEvent& MouseEvent)
 		// Without this the last hovered element keeps :hover indefinitely.
 		Context->ProcessMouseLeave();
 	}
+	Host.GetRawInput().PointerLeave();
 
 	SPanel::OnMouseLeave(MouseEvent);
 }
@@ -1125,6 +1164,12 @@ FReply SFolioCanvas::OnKeyDown(const FGeometry& MyGeometry, const FKeyEvent& Key
 	}
 
 	NoteDevice(Folio::DeviceForKey(KeyEvent.GetKey()));
+
+	if (Host.GetRawInput().Key(*Context, KeyEvent, /*bDown*/ true))
+	{
+		RawKeys.Add(KeyEvent.GetKey());
+		return FReply::Handled();
+	}
 
 	const int32 Modifiers = Folio::ToRmlModifiers(KeyEvent.GetModifierKeys());
 	const bool bClaimed = ClaimsKey(KeyEvent.GetKey());
@@ -1273,6 +1318,22 @@ FReply SFolioCanvas::OnAnalogValueChanged(const FGeometry& MyGeometry, const FAn
 		return FReply::Unhandled();
 	}
 
+	// An axis the game claimed is the game's alone: it moves nothing here and goes on to the widgets above.
+	if (GameKeys.Contains(AnalogEvent.GetKey()))
+	{
+		return FReply::Unhandled();
+	}
+
+	if (Host.GetRawInput().Analog(*Context, AnalogEvent.GetKey(), AnalogEvent.GetAnalogValue()))
+	{
+		if (FMath::Abs(AnalogEvent.GetAnalogValue()) >= Folio::FAnalogNavigator::Deadzone)
+		{
+			NoteDevice(Folio::EInputDevice::Gamepad);
+		}
+		Analog.Reset();
+		return FReply::Handled();
+	}
+
 	// Only recorded here. A stick reports a position every frame, so turning it into presses is
 	// Tick's job, where there is a clock to measure the repeat against.
 	Analog.SetAxis(AnalogEvent.GetKey(), AnalogEvent.GetAnalogValue());
@@ -1283,6 +1344,18 @@ FReply SFolioCanvas::OnAnalogValueChanged(const FGeometry& MyGeometry, const FAn
 	}
 
 	return FReply::Unhandled();
+}
+
+FCursorReply SFolioCanvas::OnCursorQuery(const FGeometry& MyGeometry, const FPointerEvent& CursorEvent) const
+{
+	if (Rml::Context* Context = Host.GetContext())
+	{
+		if (const TOptional<EMouseCursor::Type> Cursor = const_cast<FFolioDocumentHost&>(Host).GetRawInput().GetCursor(*Context))
+		{
+			return FCursorReply::Cursor(Cursor.GetValue());
+		}
+	}
+	return SPanel::OnCursorQuery(MyGeometry, CursorEvent);
 }
 
 FReply SFolioCanvas::OnFocusReceived(const FGeometry& MyGeometry, const FFocusEvent& FocusEvent)
@@ -1576,6 +1649,17 @@ FReply SFolioCanvas::OnKeyUp(const FGeometry& MyGeometry, const FKeyEvent& KeyEv
 	MarkDirty(TEXT("key up"));
 
 	Rml::Context* Context = Host.GetContext();
+
+	// A release follows its press, so a key the page took is released to the page even if focus moved meanwhile.
+	if (RawKeys.Remove(KeyEvent.GetKey()) > 0)
+	{
+		if (Context)
+		{
+			Host.GetRawInput().Key(*Context, KeyEvent, /*bDown*/ false);
+		}
+		return FReply::Handled();
+	}
+
 	const Rml::Input::KeyIdentifier Key = Folio::ToRmlKey(KeyEvent.GetKey());
 	if (Context && Key == Rml::Input::KI_UNKNOWN && !GameKeys.Contains(KeyEvent.GetKey()))
 	{
@@ -1617,6 +1701,11 @@ FReply SFolioCanvas::OnKeyChar(const FGeometry& MyGeometry, const FCharacterEven
 	if (!Context)
 	{
 		return FReply::Unhandled();
+	}
+
+	if (Host.GetRawInput().Char(*Context, CharacterEvent))
+	{
+		return FReply::Handled();
 	}
 
 	const TCHAR Character = CharacterEvent.GetCharacter();
