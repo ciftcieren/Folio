@@ -207,6 +207,24 @@ public:
 	FOLIO_API bool SetElementProperty(const FString& ElementId, const FString& Property, const FString& Value);
 
 	/**
+	 * Moves one property of an element, by id, from From to To and back without end: HoldSeconds at each end,
+	 * MoveSeconds between, eased. RmlUi's own animation, so it needs no class change (a transition only starts on
+	 * one, and a property written from game code with SetElementProperty jumps).
+	 *
+	 * For a value the game measures before it can move it: text that scrolls to show what its box cuts off, by
+	 * exactly the cut. Keep to a property that costs no layout (transform, opacity, a colour); the document is drawn
+	 * every frame while it runs. One per property: a second call, or StopElementProperty, replaces it.
+	 *
+	 * False if no document is up, nothing carries that id or a value does not parse.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Folio")
+	FOLIO_API bool LoopElementProperty(const FString& ElementId, const FString& Property, const FString& From, const FString& To, float MoveSeconds, float HoldSeconds);
+
+	/** Ends a LoopElementProperty: the property is Value at once. False as LoopElementProperty. */
+	UFUNCTION(BlueprintCallable, Category = "Folio")
+	FOLIO_API bool StopElementProperty(const FString& ElementId, const FString& Property, const FString& Value);
+
+	/**
 	 * Gives a `<text>` element a new line, and starts it revealing.
 	 *
 	 * The route for prose the game owns rather than the document: a line of dialogue, a log entry, a
