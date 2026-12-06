@@ -21,5 +21,14 @@ namespace Folio
 	 */
 	FOLIO_API bool IsGamepadInput();
 
+	/**
+	 * Whether the pointer is what the player is using, as Folio last saw it: false for a keyboard or a pad.
+	 *
+	 * For a document's model that treats a focus change differently from a click. Focus moves under a mouse
+	 * too - a click that lands on nothing focusable leaves the document's first element focused again - and only
+	 * a keyboard or pad player is stepping through it.
+	 */
+	FOLIO_API bool IsMouseInput();
+
 	FOLIO_API void SetGamepadInput(bool bGamepad);
 }
