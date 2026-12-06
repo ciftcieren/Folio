@@ -17,9 +17,9 @@
 namespace FolioPadKeyUpTest
 {
 	/** One focusable box. On disk under the content root, removed however the test leaves. */
-	struct FScopedDocument
+	struct FPadKeyUpDocument
 	{
-		FScopedDocument()
+		FPadKeyUpDocument()
 			: Relative(TEXT("UI/folio_test_pad_key_up.rml"))
 			, Absolute(FPaths::ProjectDir() / Relative)
 		{
@@ -31,7 +31,7 @@ namespace FolioPadKeyUpTest
 				*Absolute);
 		}
 
-		~FScopedDocument()
+		~FPadKeyUpDocument()
 		{
 			IFileManager::Get().Delete(*Absolute, false, true, true);
 		}
@@ -83,7 +83,7 @@ bool FFolioPadKeyUpTest::RunTest(const FString&)
 		return false;
 	}
 
-	const FScopedDocument Doc;
+	const FPadKeyUpDocument Doc;
 	const TSharedRef<SFolioCanvas> Canvas = SNew(SFolioCanvas).DesiredSize(FVector2D(640.0, 480.0));
 	Canvas->LoadDocument(Doc.Relative);
 

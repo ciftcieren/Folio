@@ -19,9 +19,9 @@
 namespace FolioRebindModelTest
 {
 	/** One line showing the model's player name. On disk under the content root, removed however the test leaves. */
-	struct FScopedDocument
+	struct FRebindModelDocument
 	{
-		FScopedDocument()
+		FRebindModelDocument()
 			: Relative(TEXT("UI/folio_test_rebind_model.rml"))
 			, Absolute(FPaths::ProjectDir() / Relative)
 		{
@@ -31,7 +31,7 @@ namespace FolioRebindModelTest
 				*Absolute);
 		}
 
-		~FScopedDocument()
+		~FRebindModelDocument()
 		{
 			IFileManager::Get().Delete(*Absolute, false, true, true);
 		}
@@ -66,7 +66,7 @@ bool FFolioRebindModelTest::RunTest(const FString&)
 		return false;
 	}
 
-	const FScopedDocument Doc;
+	const FRebindModelDocument Doc;
 	const FGeometry Geometry = FGeometry::MakeRoot(FVector2D(640.0, 480.0), FSlateLayoutTransform());
 	const TSharedRef<SFolioCanvas> Canvas = SNew(SFolioCanvas).DesiredSize(FVector2D(640.0, 480.0));
 	Canvas->Tick(Geometry, 0.0, 0.0f);

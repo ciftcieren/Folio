@@ -18,9 +18,9 @@
 namespace FolioTextShortcutsTest
 {
 	/** One text field. On disk under the content root, removed however the test leaves. */
-	struct FScopedDocument
+	struct FTextShortcutsDocument
 	{
-		FScopedDocument()
+		FTextShortcutsDocument()
 			: Relative(TEXT("UI/folio_test_text_shortcuts.rml"))
 			, Absolute(FPaths::ProjectDir() / Relative)
 		{
@@ -30,7 +30,7 @@ namespace FolioTextShortcutsTest
 				*Absolute);
 		}
 
-		~FScopedDocument()
+		~FTextShortcutsDocument()
 		{
 			IFileManager::Get().Delete(*Absolute, false, true, true);
 		}
@@ -70,7 +70,7 @@ bool FFolioTextShortcutsTest::RunTest(const FString&)
 		return false;
 	}
 
-	const FScopedDocument Doc;
+	const FTextShortcutsDocument Doc;
 	const FGeometry Geometry = FGeometry::MakeRoot(FVector2D(640.0, 480.0), FSlateLayoutTransform());
 	const TSharedRef<SFolioCanvas> Canvas = SNew(SFolioCanvas).DesiredSize(FVector2D(640.0, 480.0));
 	Canvas->LoadDocument(Doc.Relative);
