@@ -1259,10 +1259,12 @@ FReply SFolioCanvas::OnKeyDown(const FGeometry& MyGeometry, const FKeyEvent& Key
 	}
 
 	// Only a keyboard key belongs to a field being typed into. A pad button is never a character, so it
-	// keeps its navigation meaning and the d-pad can leave the field.
+	// keeps its navigation meaning and the d-pad can leave the field. A letter is not an RmlUi key (it
+	// arrives again as a character), and it is the field's all the same: passed on, it reached a game
+	// that keeps its input under the menu, and W walked the character while it was typed.
 	if (bTyping)
 	{
-		return FReply::Unhandled();
+		return FReply::Handled();
 	}
 
 	int32 Extra = 0;

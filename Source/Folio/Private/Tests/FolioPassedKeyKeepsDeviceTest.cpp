@@ -29,7 +29,8 @@ namespace FolioPassedKeyKeepsDeviceTest
 				TEXT("body { display: block; width: 640px; height: 480px; pointer-events: none; font-family: Inter; font-size: 20px; }\n")
 				TEXT("#panel { display: block; width: 200px; height: 200px; pointer-events: auto; }\n")
 				TEXT("#panel div { display: block; height: 40px; tab-index: auto; }\n")
-				TEXT("</style>\n</head>\n<body>\n<div id=\"panel\"><div id=\"a\"></div><div id=\"b\"></div></div>\n</body>\n</rml>\n"),
+				TEXT("#t { display: block; width: 180px; height: 30px; }\n")
+				TEXT("</style>\n</head>\n<body>\n<div id=\"panel\"><div id=\"a\"></div><div id=\"b\"></div><input id=\"t\" type=\"text\"/></div>\n</body>\n</rml>\n"),
 				*Absolute);
 		}
 
@@ -136,6 +137,18 @@ bool FFolioPassedKeyKeepsDeviceTest::RunTest(const FString&)
 	Canvas->OnMouseMove(Geometry, MakePointer(FVector2D(500.0, 400.0), FVector2D(60.0, 60.0)));
 	Canvas->Tick(Geometry, 0.3, 0.1f);
 	TestFalse(TEXT("a notch over empty space goes on to the game"), Canvas->OnMouseWheel(Geometry, MakePointer(FVector2D(500.0, 400.0), FVector2D(500.0, 400.0), -1.0f)).IsEventHandled());
+
+	// A letter typed into a field is the field's: W arrives again as a character and goes into it, and its press is
+	// kept from a game that keeps its input under the window (it walked the character while a search was typed).
+	Canvas->GetDocument()->GetElementById("t")->Focus(false);
+	Canvas->Tick(Geometry, 0.4, 0.1f);
+	const FReply Typed = Canvas->OnKeyDown(Geometry, MakeKey(EKeys::W));
+	Canvas->OnKeyChar(Geometry, FCharacterEvent(TEXT('w'), FModifierKeysState(), 0, false));
+	const FReply TypedUp = Canvas->OnKeyUp(Geometry, MakeKey(EKeys::W));
+	Canvas->Tick(Geometry, 0.5, 0.1f);
+	TestTrue(TEXT("W typed into a field is kept from the game"), Typed.IsEventHandled());
+	TestTrue(TEXT("its release too"), TypedUp.IsEventHandled());
+	TestEqual(TEXT("W goes into the field"), FString(Canvas->GetDocument()->GetElementById("t")->GetAttribute<Rml::String>("value", "").c_str()), FString(TEXT("w")));
 	return true;
 }
 
