@@ -373,6 +373,8 @@ private:
 	bool IsTakingText() const { return Host.IsTakingText(); }
 
 	/** Whether this key belongs to the focused document, and so must not reach the game behind it. */
+	/** A key the document acts on whatever is focused (arrows, Tab, Enter, Escape, editing keys). */
+	static bool IsDocumentKey(const FKey& Key);
 	bool ClaimsKey(const FKey& Key) const;
 
 public:

@@ -1113,14 +1113,10 @@ FReply SFolioCanvas::OnMouseWheel(const FGeometry& MyGeometry, const FPointerEve
 	const bool bHandled = !Context->ProcessMouseWheel(-MouseEvent.GetWheelDelta(),
 		Folio::ToRmlModifiers(MouseEvent.GetModifierKeys()));
 
-	if (bPassThroughEmptySpace)
-	{
-		return bHandled || Context->IsMouseInteracting() ? FReply::Handled() : FReply::Unhandled();
-	}
-
 	// Over the document's content the wheel is kept even when nothing scrolled: a list scrolled to its end must not
 	// pass the next notch to the game (a camera zoom behind the menu). Over the bare body, which a full-screen
-	// document has everywhere else, it still goes on to the game.
+	// document has everywhere else, it still goes on to the game. The same with pass-through: there the body takes no
+	// pointer (pointer-events: none), so empty space hovers nothing and the notch goes on.
 	const Rml::Element* Hover = Context->GetHoverElement();
 	const bool bOverContent = Hover && Hover != Context->GetRootElement() && Hover != Hover->GetOwnerDocument();
 	return bHandled || bOverContent ? FReply::Handled() : FReply::Unhandled();
@@ -1168,10 +1164,21 @@ FReply SFolioCanvas::OnKeyDown(const FGeometry& MyGeometry, const FKeyEvent& Key
 		MouseTravel = 0.0f;
 	}
 
-	NoteDevice(Folio::DeviceForKey(KeyEvent.GetKey()));
+	// The device changes only for a key the document uses. One it passes on to the game (W while walking past a menu
+	// that leaves the game its input) must not turn the pointer's document into a keyboard one: that switch lights the
+	// focus ring, focuses the control under the pointer and focuses the first element, every press. A key the document
+	// always acts on is noted first, since what it does reads the device; any other key only once RmlUi has used it.
+	const Folio::EInputDevice KeyDevice = Folio::DeviceForKey(KeyEvent.GetKey());
+	const bool bNotedFirst = KeyEvent.GetKey().IsGamepadKey() || IsTakingText() || ClaimsKey(KeyEvent.GetKey())
+		|| Folio::ActionForKey(KeyEvent.GetKey()) != EFolioNavAction::None || IsDocumentKey(KeyEvent.GetKey());
+	if (bNotedFirst)
+	{
+		NoteDevice(KeyDevice);
+	}
 
 	if (Host.GetRawInput().Key(*Context, KeyEvent, /*bDown*/ true))
 	{
+		NoteDevice(KeyDevice);
 		RawKeys.Add(KeyEvent.GetKey());
 		return FReply::Handled();
 	}
@@ -1244,6 +1251,10 @@ FReply SFolioCanvas::OnKeyDown(const FGeometry& MyGeometry, const FKeyEvent& Key
 			}
 		}
 
+		if (!bNotedFirst && (bConsumed || bTookBack))
+		{
+			NoteDevice(KeyDevice);
+		}
 		return bConsumed || bClaimed || bTookBack ? FReply::Handled() : FReply::Unhandled();
 	}
 
@@ -1269,6 +1280,15 @@ FReply SFolioCanvas::OnKeyDown(const FGeometry& MyGeometry, const FKeyEvent& Key
 	}
 
 	return bClaimed ? FReply::Handled() : FReply::Unhandled();
+}
+
+bool SFolioCanvas::IsDocumentKey(const FKey& Key)
+{
+	// The keys a document acts on whatever is focused: moving, confirming, leaving and editing. Space is not one: a
+	// focused control may use it (then the device is noted after), and otherwise it is the game's.
+	static const TSet<FKey> Keys = { EKeys::Up, EKeys::Down, EKeys::Left, EKeys::Right, EKeys::Tab, EKeys::Enter,
+		EKeys::Escape, EKeys::BackSpace, EKeys::Delete, EKeys::Home, EKeys::End, EKeys::PageUp, EKeys::PageDown };
+	return Keys.Contains(Key);
 }
 
 bool SFolioCanvas::ClaimsKey(const FKey& Key) const
