@@ -358,11 +358,6 @@ void FFolioModule::SetInputDevice(const Folio::EInputDevice Device)
 	InputDeviceDelegate.Broadcast(Device);
 }
 
-bool Folio::IsMouseInput()
-{
-	return FFolioModule::IsAvailable() && FFolioModule::Get().GetInputDevice() == Folio::EInputDevice::Mouse;
-}
-
 bool Folio::IsGamepadInput()
 {
 	return FFolioModule::IsAvailable()
