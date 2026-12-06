@@ -545,7 +545,7 @@ void FFolioDocumentHost::MarkDirty(const TCHAR* Reason)
 	}
 
 	bDirty = true;
-	bPointerMovesOnly = false;
+	bPointerInputOnly = false;
 
 	if (OnDirty)
 	{
@@ -553,12 +553,12 @@ void FFolioDocumentHost::MarkDirty(const TCHAR* Reason)
 	}
 }
 
-void FFolioDocumentHost::MarkPointerMoved()
+void FFolioDocumentHost::MarkPointerInput(const TCHAR* Reason)
 {
 	if (!bDirty)
 	{
-		DirtyReason = TEXT("mouse move");
-		bPointerMovesOnly = true;
+		DirtyReason = Reason;
+		bPointerInputOnly = true;
 	}
 
 	bDirty = true;
@@ -670,7 +670,7 @@ bool FFolioDocumentHost::Update(const float DeltaSeconds, const float DpRatio, c
 		RenderScale > KINDA_SMALL_NUMBER ? Widen / RenderScale : Widen);
 
 	const TCHAR* const Reason = bDirty ? DirtyReason : TEXT("RmlUi asked");
-	const bool bPointerUpdate = bDirty && bPointerMovesOnly;
+	const bool bPointerUpdate = bDirty && bPointerInputOnly;
 
 	ApplySizeToContentStyle();
 
@@ -690,7 +690,7 @@ bool FFolioDocumentHost::Update(const float DeltaSeconds, const float DpRatio, c
 	// it in as elements ask, so before the call it says nothing about this frame.
 	NextUpdateIn = Context->GetNextUpdateDelay();
 	bDirty = false;
-	bPointerMovesOnly = false;
+	bPointerInputOnly = false;
 
 	// Measured from the last update, so a change an event handler made between the two counts.
 	const uint64 Revision = Context->GetVisualRevision();

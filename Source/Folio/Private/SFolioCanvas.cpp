@@ -527,7 +527,7 @@ void SFolioCanvas::Tick(const FGeometry& AllottedGeometry, const double InCurren
 	}
 	else if (bUpdated && Folio::InvalidationTracing())
 	{
-		UE_LOG(LogFolio, Display, TEXT("folio invalidation: kept the last paint, the pointer moves changed nothing visible"));
+		UE_LOG(LogFolio, Display, TEXT("folio invalidation: kept the last paint, the pointer input changed nothing visible"));
 	}
 
 	if (bSizeToContent)
@@ -989,7 +989,7 @@ FReply SFolioCanvas::OnMouseMove(const FGeometry& MyGeometry, const FPointerEven
 	}
 	else
 	{
-		Host.MarkPointerMoved();
+		Host.MarkPointerInput(TEXT("mouse move"));
 	}
 	Context->ProcessMouseMove(Position.X, Position.Y, Modifiers);
 	Host.GetRawInput().PointerMove(*Context, Local, MouseEvent.GetModifierKeys());
@@ -1092,10 +1092,10 @@ FReply SFolioCanvas::OnMouseButtonUp(const FGeometry& MyGeometry, const FPointer
 
 FReply SFolioCanvas::OnMouseWheel(const FGeometry& MyGeometry, const FPointerEvent& MouseEvent)
 {
-	// Input changes something by definition, even when RmlUi decides not to act on it: a focus ring,
-	// a hover state, a caret position. Marked here rather than beside each Process call so a handler
-	// added later cannot forget.
-	MarkDirty(TEXT("mouse wheel"));
+	// Updated, but painted only if the update changed the picture: a notch past the end of a list scrolls nothing, and
+	// repainting the whole document for it cost as much as any real change. A notch that scrolls moves an offset,
+	// which RmlUi counts, and the smooth scroll after it repaints on its own updates.
+	Host.MarkPointerInput(TEXT("mouse wheel"));
 
 	Rml::Context* Context = Host.GetContext();
 	if (!Context)

@@ -123,15 +123,16 @@ public:
 	void MarkDirty(const TCHAR* Reason);
 
 	/**
-	 * Says the pointer moved with no button held. The document is updated, so hover follows, but nothing asks for a
-	 * paint: after an update caused only by these, LastUpdateChangedVisuals says whether a repaint is needed.
+	 * Says the pointer moved with no button held, or the wheel turned. The document is updated, so hover and scrolling
+	 * follow, but nothing asks for a paint: after an update caused only by these, LastUpdateChangedVisuals says whether
+	 * a repaint is needed. The reason is what folio.Invalidation.Trace prints.
 	 */
-	void MarkPointerMoved();
+	void MarkPointerInput(const TCHAR* Reason);
 
 	/**
 	 * Whether the last update can have changed what the document draws. Always true unless that update was caused only
-	 * by pointer moves; then true when RmlUi recorded a visible change (a property, a layout, a position or a scroll)
-	 * since the update before, which a pointer over empty space or within one control does not make.
+	 * by pointer input; then true when RmlUi recorded a visible change (a property, a layout, a position or a scroll)
+	 * since the update before, which a pointer over empty space or a wheel past the end of a list does not make.
 	 */
 	bool LastUpdateChangedVisuals() const { return bLastUpdateChangedVisuals; }
 
@@ -217,8 +218,8 @@ private:
 
 	bool bDirty = true;
 
-	/** Every reason the document is dirty for is a pointer move, so its update may leave the picture as it was. */
-	bool bPointerMovesOnly = false;
+	/** Every reason the document is dirty for is pointer input, so its update may leave the picture as it was. */
+	bool bPointerInputOnly = false;
 	bool bLastUpdateChangedVisuals = true;
 	/** RmlUi's visual revision after the last update. */
 	uint64 VisualRevision = 0;
