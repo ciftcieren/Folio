@@ -425,13 +425,17 @@ void UFolioInputBindings::ClearBinding(const FString& Mapping)
 		return;
 	}
 
+	// To no key, not unmapped: UnMapPlayerKey drops the player's override, which puts the slot back on its default
+	// key, so "clear" read as "reset". A slot holding EKeys::Invalid keeps its place and reads as empty (IsOnDevice
+	// goes by the default key).
 	FGameplayTagContainer Failure;
 	for (const int32 Slot : { Row->PrimarySlot, Row->SecondarySlot })
 	{
 		FMapPlayerKeyArgs Args;
 		Args.MappingName = FName(*Mapping);
 		Args.Slot = SlotOf(Slot);
-		Settings->UnMapPlayerKey(Args, Failure);
+		Args.NewKey = EKeys::Invalid;
+		Settings->MapPlayerKey(Args, Failure);
 	}
 
 	Settings->ApplySettings();
@@ -450,12 +454,14 @@ void UFolioInputBindings::ClearSlot(const FString& Mapping, const int32 Slot)
 		return;
 	}
 
+	// To no key, as ClearBinding: unmapping would put the slot back on its default.
 	FMapPlayerKeyArgs Args;
 	Args.MappingName = FName(*Mapping);
 	Args.Slot = SlotOf(Slot);
+	Args.NewKey = EKeys::Invalid;
 
 	FGameplayTagContainer Failure;
-	Settings->UnMapPlayerKey(Args, Failure);
+	Settings->MapPlayerKey(Args, Failure);
 
 	Settings->ApplySettings();
 	Settings->SaveSettings();
