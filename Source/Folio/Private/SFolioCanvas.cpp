@@ -1422,6 +1422,16 @@ void SFolioCanvas::OnDeviceChanged(const Folio::EInputDevice Device)
 		Context->ProcessMouseLeave();
 	}
 
+	// Focus is moved only in the document the keys go to: the one holding Slate focus, or the one that
+	// received the input that changed the device. Every interactive document hears the change, and one
+	// that is open but not navigated (links in a corner under a menu, a panel beside the HUD) would
+	// otherwise light its first control, or the one under the pointer, beside the document in use.
+	if (!bNotingDevice && !HasAnyUserFocusOrFocusedDescendants())
+	{
+		MarkDirty(TEXT("input device changed"));
+		return;
+	}
+
 	// Coming off the mouse, whatever holds focus was focused by a click, which means focused
 	// invisibly. Re-focusing it visibly needs a blur first: RmlUi sends no focus event when the
 	// element is already the focused one, and the visible flag rides on that event.
@@ -1658,6 +1668,7 @@ void SFolioCanvas::NoteDevice(const Folio::EInputDevice Device)
 {
 	// Held by the module, not here: two documents open at once must not disagree about whether to
 	// draw a keyboard prompt, and only one of them receives the key that changed it.
+	TGuardValue<bool> Noting(bNotingDevice, true);
 	FFolioModule::Get().SetInputDevice(Device);
 }
 

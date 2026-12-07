@@ -245,6 +245,9 @@ public:
 
 	Folio::EInputDevice LastDevice = Folio::EInputDevice::Unknown;
 
+	/** Set while this canvas reports the device of input it received itself (NoteDevice). */
+	bool bNotingDevice = false;
+
 	/** How far the pointer has travelled since the pad was last used. */
 	float MouseTravel = 0.0f;
 
