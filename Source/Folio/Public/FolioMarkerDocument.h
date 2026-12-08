@@ -115,6 +115,13 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Folio")
 	FVector2D Anchor = FVector2D(0.5, 1.0);
 
+	/**
+	 * Moved by this many cm in world space before projection. A lift that stays above a head socket
+	 * whichever way the bone is turned, and that shrinks with distance as Screen Offset does not.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Folio")
+	FVector WorldOffset = FVector::ZeroVector;
+
 	/** Moved by this many dp after projection, so a plate can clear a head without moving the actor. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Folio")
 	FVector2D ScreenOffset = FVector2D(0.0, -16.0);

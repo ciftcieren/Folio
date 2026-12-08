@@ -3,10 +3,11 @@
 #include "CoreMinimal.h"
 #include "Widgets/SLeafWidget.h"
 
+class UGameViewportClient;
 class UWorld;
 
 /**
- * One widget over the viewport that paints every marker.
+ * One widget over a game viewport that paints every marker in the world that viewport shows.
  *
  * One widget rather than one per marker, because a marker is not a Slate participant: it takes no
  * input, has no layout, and its position comes from a projection rather than from a slot. A hundred
@@ -24,7 +25,7 @@ public:
 
 	void Construct(const FArguments& InArgs);
 
-	void SetWorld(TWeakObjectPtr<UWorld> InWorld) { World = InWorld; }
+	void SetViewport(UGameViewportClient* InViewport) { Viewport = InViewport; }
 
 	virtual int32 OnPaint(const FPaintArgs& Args, const FGeometry& AllottedGeometry, const FSlateRect& CullingRect,
 		FSlateWindowElementList& OutDrawElements, int32 LayerId, const FWidgetStyle& InWidgetStyle,
@@ -33,7 +34,8 @@ public:
 	virtual FVector2D ComputeDesiredSize(float) const override { return FVector2D::ZeroVector; }
 
 private:
-	TWeakObjectPtr<UWorld> World;
+	/** The world is read from it at paint time, so a seamless travel keeps the layer and its markers. */
+	TWeakObjectPtr<UGameViewportClient> Viewport;
 };
 
 /** Owns the one layer per game viewport, and puts it there the first time a marker needs it. */
@@ -43,10 +45,14 @@ public:
 	/** Adds the layer to the world's viewport if it is not already there. Cheap to call repeatedly. */
 	static void EnsureAttached(const UWorld* World);
 
-	/** Takes it down. Called when the module shuts down; a world tearing down does it for us. */
-	static void Detach();
+	/** Takes them all down. Called when the module shuts down; a viewport closing does it for us. */
+	static void DetachAll();
 
 private:
-	static TSharedPtr<SFolioMarkerLayer> Layer;
-	static TWeakObjectPtr<UWorld> AttachedTo;
+	/**
+	 * One layer per viewport. Several play-in-editor clients run in one process, each with its own
+	 * viewport, and a single shared layer moved to whichever world asked last: every other client
+	 * lost its markers. Weak both ways, because the viewport owns the widget and travel clears it.
+	 */
+	static TMap<TWeakObjectPtr<UGameViewportClient>, TWeakPtr<SFolioMarkerLayer>> Layers;
 };

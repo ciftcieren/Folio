@@ -12,8 +12,7 @@
 
 #include <RmlUi/Core/Context.h>
 
-TSharedPtr<SFolioMarkerLayer> FFolioMarkerLayer::Layer;
-TWeakObjectPtr<UWorld> FFolioMarkerLayer::AttachedTo;
+TMap<TWeakObjectPtr<UGameViewportClient>, TWeakPtr<SFolioMarkerLayer>> FFolioMarkerLayer::Layers;
 
 void SFolioMarkerLayer::Construct(const FArguments&)
 {
@@ -29,7 +28,8 @@ int32 SFolioMarkerLayer::OnPaint(const FPaintArgs& Args, const FGeometry& Allott
 {
 	FOLIO_RML_SCOPE();
 
-	const UWorld* Painting = World.Get();
+	const UGameViewportClient* PaintingViewport = Viewport.Get();
+	const UWorld* Painting = PaintingViewport ? PaintingViewport->GetWorld() : nullptr;
 	if (!Painting)
 	{
 		return LayerId;
@@ -107,35 +107,39 @@ void FFolioMarkerLayer::EnsureAttached(const UWorld* World)
 		return;
 	}
 
-	if (Layer.IsValid() && AttachedTo.Get() == World)
+	if (const TWeakPtr<SFolioMarkerLayer>* Existing = Layers.Find(Viewport); Existing && Existing->IsValid())
 	{
 		return;
 	}
 
-	Detach();
+	// A closed viewport or one whose widgets a travel cleared leaves a dead entry; drop those here,
+	// where the map changes anyway, rather than on a timer.
+	for (auto It = Layers.CreateIterator(); It; ++It)
+	{
+		if (!It.Key().IsValid() || !It.Value().IsValid())
+		{
+			It.RemoveCurrent();
+		}
+	}
 
-	Layer = SNew(SFolioMarkerLayer);
-	Layer->SetWorld(const_cast<UWorld*>(World));
-	AttachedTo = const_cast<UWorld*>(World);
+	const TSharedRef<SFolioMarkerLayer> Layer = SNew(SFolioMarkerLayer);
+	Layer->SetViewport(Viewport);
+	Layers.Add(Viewport, Layer);
 
-	Viewport->AddViewportWidgetContent(Layer.ToSharedRef(), GetDefault<UFolioSettings>()->MarkerLayerZOrder);
+	Viewport->AddViewportWidgetContent(Layer, GetDefault<UFolioSettings>()->MarkerLayerZOrder);
 }
 
-void FFolioMarkerLayer::Detach()
+void FFolioMarkerLayer::DetachAll()
 {
-	if (!Layer.IsValid())
+	for (const TPair<TWeakObjectPtr<UGameViewportClient>, TWeakPtr<SFolioMarkerLayer>>& Entry : Layers)
 	{
-		return;
-	}
-
-	if (const UWorld* World = AttachedTo.Get())
-	{
-		if (UGameViewportClient* Viewport = World->GetGameViewport())
+		UGameViewportClient* Viewport = Entry.Key.Get();
+		const TSharedPtr<SFolioMarkerLayer> Layer = Entry.Value.Pin();
+		if (Viewport && Layer)
 		{
 			Viewport->RemoveViewportWidgetContent(Layer.ToSharedRef());
 		}
 	}
 
-	Layer.Reset();
-	AttachedTo.Reset();
+	Layers.Reset();
 }

@@ -4,6 +4,7 @@
 
 #include "FolioDocumentPath.h"
 #include "FolioMarkerLayer.h"
+#include "FolioMarkerPlacement.h"
 #include "FolioModule.h"
 
 #if WITH_EDITOR
@@ -13,9 +14,11 @@
 #include "Blueprint/WidgetLayoutLibrary.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Engine/GameViewportClient.h"
+#include "Engine/LocalPlayer.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
 #include "Kismet/GameplayStatics.h"
+#include "SceneView.h"
 
 TArray<UFolioMarkerDocument*> UFolioMarkerDocument::LiveMarkers;
 
@@ -125,16 +128,10 @@ void UFolioMarkerDocument::TickComponent(const float DeltaTime, const ELevelTick
 	Host->TickDataModels();
 	Host->SetSizeToContent(bSizeToContent);
 
-	float Opacity = 1.0f;
-	bOnScreen = IsVisible() && Project(Opacity);
-
-	if (!bOnScreen)
-	{
-		// Still updated. A marker that stopped animating while off screen would arrive mid-animation
-		// when it came back, and the invalidation path already makes an idle document nearly free.
-		Host->Update(DeltaTime, 1.0f, 1.0f);
-		return;
-	}
+	// Updated whether or not it is on screen. A marker that stopped animating while off screen would
+	// arrive mid-animation when it came back, and the invalidation path already makes an idle document
+	// nearly free. Updated before projecting, because keeping a marker inside the screen edge needs
+	// this frame's size: a bubble whose text just changed would otherwise be placed at the old one.
 
 	// While sizing to content the context is only room to measure in; what is drawn is the content.
 	const FVector2D Room = bSizeToContent
@@ -146,11 +143,48 @@ void UFolioMarkerDocument::TickComponent(const float DeltaTime, const ELevelTick
 		FMath::Max(1, FMath::RoundToInt(Room.Y))));
 	Host->Update(DeltaTime, 1.0f, 1.0f);
 
+	float Opacity = 1.0f;
+	bOnScreen = IsVisible() && Project(Opacity);
+
+	if (!bOnScreen)
+	{
+		return;
+	}
+
 	Placement.Host = Host.Get();
 	Placement.Size = GetLaidOutSize();
 	Placement.Opacity = Opacity;
 	Placement.SortOrder = SortOrder;
 	Placement.PlayerIndex = PlayerIndex;
+}
+
+FBox2D Folio::MarkerAnchorBounds(const FBox2D& View, const FVector2D& Size, const FVector2D& Anchor, const double Margin)
+{
+	const FVector2D Room = View.GetSize() - Size;
+	const FVector2D Padding(FMath::Clamp(Room.X * 0.5, 0.0, Margin), FMath::Clamp(Room.Y * 0.5, 0.0, Margin));
+	const FVector2D Min = View.Min + Padding + Size * Anchor;
+	const FVector2D Max = View.Max - Padding - Size * (FVector2D(1.0, 1.0) - Anchor);
+
+	// A marker larger than the view has one place on that axis, not an inverted box.
+	return FBox2D(Min, FVector2D(FMath::Max(Min.X, Max.X), FMath::Max(Min.Y, Max.Y)));
+}
+
+FVector2D Folio::ClampMarkerToEdge(const FVector2D& Point, const FVector2D& ViewCentre, const FBox2D& Bounds)
+{
+	const FVector2D Origin = Bounds.IsInsideOrOn(ViewCentre) ? ViewCentre : Bounds.GetCenter();
+
+	FVector2D Direction = Point - Origin;
+	if (Direction.IsNearlyZero())
+	{
+		Direction = FVector2D(0.0, -1.0);
+	}
+
+	// The nearer of the two edges the direction heads for is the one it crosses first.
+	const FVector2D Edge(Direction.X < 0.0 ? Bounds.Min.X : Bounds.Max.X, Direction.Y < 0.0 ? Bounds.Min.Y : Bounds.Max.Y);
+	const double StepsX = Direction.X == 0.0 ? TNumericLimits<double>::Max() : (Edge.X - Origin.X) / Direction.X;
+	const double StepsY = Direction.Y == 0.0 ? TNumericLimits<double>::Max() : (Edge.Y - Origin.Y) / Direction.Y;
+
+	return Origin + Direction * FMath::Min(StepsX, StepsY);
 }
 
 namespace
@@ -227,7 +261,6 @@ bool UFolioMarkerDocument::Project(float& OutOpacity)
 	const float Distance = float(FVector::Dist(From, Location));
 
 	OutOpacity = 1.0f;
-	float TransitionScaleFactor = 1.0f;
 
 	const float DistanceAlpha = BandAlpha(Distance, FadeStartDistance, FadeEndDistance);
 	if (DistanceAlpha <= 0.0f)
@@ -235,83 +268,87 @@ bool UFolioMarkerDocument::Project(float& OutOpacity)
 		return false;
 	}
 
-	ApplyTransition(DistanceTransition, DistanceAlpha, TransitionScale, OutOpacity, TransitionScaleFactor);
+	// The player's own view rather than the whole viewport, so a split screen pins each player's
+	// markers to the edge of their half rather than to the edge of the window.
+	const ULocalPlayer* LocalPlayer = Controller->GetLocalPlayer();
+	FSceneViewProjectionData Projection;
+	if (!LocalPlayer || !LocalPlayer->ViewportClient
+		|| !LocalPlayer->GetProjectionData(LocalPlayer->ViewportClient->Viewport, Projection))
+	{
+		return false;
+	}
+
+	const FVector ProjectionPoint = Location + WorldOffset;
+	const FIntRect ViewRect = Projection.GetConstrainedViewRect();
 
 	FVector2D Screen = FVector2D::ZeroVector;
-	const bool bInFront = UGameplayStatics::ProjectWorldToScreen(Controller, Location, Screen);
+	const bool bInFront = ULocalPlayer::GetPixelPoint(Projection, ProjectionPoint, Screen);
+	if (!bInFront)
+	{
+		// Behind the camera the projection mirrors about the view's far corner, measured from the
+		// view's origin rather than the viewport's, so the origin has to be put back. The mirroring
+		// itself is what keeps a marker behind you pinned to the edge on its own side.
+		Screen += FVector2D(ViewRect.Min);
+	}
+	else if (!Controller->PostProcessWorldToScreen(ProjectionPoint, Screen, false))
+	{
+		return false;
+	}
 
 	// Viewport pixels in, dp out. Everything below is in dp because that is what the document is laid
 	// out in, and mixing the two is the mistake this exists to stop a game making.
 	const float DpiScale = UWidgetLayoutLibrary::GetViewportScale(World);
 	const float SafeDpi = DpiScale > KINDA_SMALL_NUMBER ? DpiScale : 1.0f;
 
-	FVector2D Viewport = FVector2D(1920.0, 1080.0);
-	if (World->GetGameViewport())
-	{
-		World->GetGameViewport()->GetViewportSize(Viewport);
-	}
+	const FBox2D View(FVector2D(ViewRect.Min) / SafeDpi, FVector2D(ViewRect.Max) / SafeDpi);
+	const FVector2D Projected = Screen / SafeDpi;
+	const FVector2D LaidOut = GetLaidOutSize();
 
-	const FVector2D ViewportDp = Viewport / SafeDpi;
-	FVector2D Anchored = Screen / SafeDpi;
+	FVector2D Anchored = Projected + ScreenOffset;
 
 	float Scale = bScaleWithDistance
 		? FMath::Clamp(ReferenceDistance / FMath::Max(1.0f, Distance), MinScale, MaxScale)
 		: 1.0f;
 
-	if (!bInFront || Anchored.X < 0.0 || Anchored.Y < 0.0
-		|| Anchored.X > ViewportDp.X || Anchored.Y > ViewportDp.Y)
+	ApplyTransition(DistanceTransition, DistanceAlpha, TransitionScale, OutOpacity, Scale);
+
+	if (bClampToScreenEdge)
 	{
-		if (!bClampToScreenEdge)
+		// The whole marker is kept inside the view, not only its anchor: a bubble whose anchor is on
+		// screen would otherwise hang half off the edge.
+		const double Margin = FMath::Max(0.0, double(ClampMargin));
+		FBox2D AnchorBounds = Folio::MarkerAnchorBounds(View, LaidOut * double(Scale), Anchor, Margin);
+
+		if (!bInFront || !AnchorBounds.IsInsideOrOn(Anchored))
 		{
-			return false;
+			// Past the cut-off an off-screen marker is hidden rather than pinned, so the edge of the screen
+			// carries the ones worth walking towards instead of every marker in the level. The band before
+			// it is what stops that being a pop.
+			const float ClampAlpha = BandAlpha(Distance, ClampStartDistance, ClampEndDistance);
+			if (ClampAlpha <= 0.0f)
+			{
+				return false;
+			}
+
+			ApplyTransition(ClampTransition, ClampAlpha, TransitionScale, OutOpacity, Scale);
+
+			// The band may have shrunk it, and a smaller marker sits nearer the edge.
+			AnchorBounds = Folio::MarkerAnchorBounds(View, LaidOut * double(Scale), Anchor, Margin);
+			if (!bInFront || !AnchorBounds.IsInsideOrOn(Anchored))
+			{
+				Anchored = Folio::ClampMarkerToEdge(Anchored, View.GetCenter(), AnchorBounds);
+			}
 		}
-
-		// Past the cut-off an off-screen marker is hidden rather than pinned, so the edge of the screen
-		// carries the ones worth walking towards instead of every marker in the level. The band before
-		// it is what stops that being a pop.
-		const float ClampAlpha = BandAlpha(Distance, ClampStartDistance, ClampEndDistance);
-		if (ClampAlpha <= 0.0f)
-		{
-			return false;
-		}
-
-		ApplyTransition(ClampTransition, ClampAlpha, TransitionScale, OutOpacity, TransitionScaleFactor);
-
-		// Behind the camera, the projection mirrors through the origin, so the direction has to be
-		// flipped before it means anything. Without this a marker behind you is pinned to the opposite
-		// edge from where it actually is.
-		const FVector2D Centre = ViewportDp * 0.5;
-		FVector2D Direction = Anchored - Centre;
-		if (!bInFront)
-		{
-			Direction = -Direction;
-		}
-
-		if (Direction.IsNearlyZero())
-		{
-			Direction = FVector2D(0.0, -1.0);
-		}
-
-		Direction.Normalize();
-
-		const FVector2D Limit = Centre - FVector2D(ClampMargin, ClampMargin);
-		const double Steps = FMath::Min(
-			Limit.X / FMath::Max(UE_KINDA_SMALL_NUMBER, FMath::Abs(Direction.X)),
-			Limit.Y / FMath::Max(UE_KINDA_SMALL_NUMBER, FMath::Abs(Direction.Y)));
-
-		Anchored = Centre + Direction * Steps;
 	}
-
-	// After both bands, so a marker that is both far away and clamped shrinks once rather than twice.
-	Scale *= TransitionScaleFactor;
-
-	Anchored += ScreenOffset;
+	else if (!bInFront || !View.IsInsideOrOn(Projected))
+	{
+		return false;
+	}
 
 	ScreenPosition = Anchored * SafeDpi;
 
 	// The anchor is a fraction of the *scaled* document, so a shrinking nameplate keeps its bottom
 	// centre on the same point rather than drifting off it.
-	const FVector2D LaidOut = GetLaidOutSize();
 	Placement.Position = Anchored - LaidOut * Anchor * double(Scale);
 	Placement.Scale = Scale;
 

@@ -20,6 +20,7 @@
 #include "FolioFontCache.h"
 #include "FolioHotReload.h"
 #include "FolioInputPreprocessor.h"
+#include "FolioMarkerLayer.h"
 #include "FolioWorldPass.h"
 #include "FolioNavigation.h"
 #include "FolioRenderInterface.h"
@@ -169,6 +170,7 @@ void FFolioModule::ShutdownModule()
 #if FOLIO_WITH_FREETYPE
 	// Dropped before RmlUi goes, since the pass reads recordings that belong to documents.
 	WorldPass.Reset();
+	FFolioMarkerLayer::DetachAll();
 
 #if WITH_EDITOR
 	HotReload.Reset();

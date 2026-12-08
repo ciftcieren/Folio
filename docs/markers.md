@@ -16,6 +16,7 @@ Add a **Folio Marker Document** component to an actor and point it at a document
 | `Size` | `256 x 96` (dp) |
 | `Anchor` | `0.5, 1`: the bottom centre sits on the point |
 | `Screen Offset` | `0, -16`: lift it clear of the head |
+| `World Offset` | `0, 0, 0` (cm): a lift in the world, applied before projection |
 
 `rcss/recipes/nameplate.rml` is a complete one (name, health bar, tail) to copy into your own `UI/`.
 
@@ -40,9 +41,9 @@ Everything here is off by default.
 
 Scaling eases out rather than running at a constant rate, and stops at **`Transition Scale`** rather than shrinking to an unreadable speck. The anchor is a fraction of the *scaled* document, so a marker shrinking towards a head stays on the head.
 
-**`Clamp To Screen Edge`** keeps an off-screen marker at the edge, in the direction of the thing it labels. Right for objectives, wrong for nameplates. Behind the camera the projection mirrors through the origin, and the component corrects for that, so a marker behind you is pinned to the correct edge.
+**`Clamp To Screen Edge`** keeps the whole marker inside the player's view, `Clamp Margin` dp in from the edge: one that would cross the edge is moved in, and an off-screen one waits at the edge in the direction of the thing it labels. Right for objectives and speech bubbles, wrong for nameplates. The view is the player's own, so in a split screen it is their half. Behind the camera the projection mirrors through the origin, and the component corrects for that, so a marker behind you is pinned to the correct edge.
 
-**`Clamp Start Distance` and `Clamp End Distance`** stop a marker being clamped past a distance, in world units, and hide it instead. Zero end is no limit, which is the default.
+**`Clamp Start Distance` and `Clamp End Distance`** stop a marker being moved in or clamped past a distance, in world units, and hide it instead. Zero end is no limit, which is the default.
 
 **`Clamp Transition`** is the same set of choices for that stretch, and applies only while the marker is clamped. A marker that is both far away and clamped goes through both bands and scales once rather than twice.
 
@@ -120,11 +121,11 @@ Put a `UFolioWidget` in a canvas panel and drive its slot with that. The compone
 
 ## If it looks wrong
 
-**A HUD widget draws over the markers.** The marker layer goes into the viewport at **Marker Layer Z Order**, 0 by default, under any widget with a higher order. Raise it above that widget's order in **Project Settings > Plugins > Folio**.
+**A HUD widget draws over the markers.** Each game viewport gets its own marker layer, which draws the markers of the world it shows; it goes into the viewport at **Marker Layer Z Order**, 0 by default, under any widget with a higher order. Raise it above that widget's order in **Project Settings > Plugins > Folio**.
 
 **A nameplate behind a wall still draws.** Markers do not occlude and cannot be occluded. Call `SetVisibility` to hide one.
 
-**The lift above the head is right up close and wrong far away.** `Screen Offset` is in dp, so it is the same at every distance. Move the component to the head socket instead.
+**The lift above the head is right up close and wrong far away.** `Screen Offset` is in dp, so it is the same at every distance. Move the component to the head socket instead, and lift it with `World Offset`, which is in world space and so stays above the head however the bone is turned.
 
 **The nameplate's name and health are empty.** The model was bound after the document loaded, and RmlUi resolves bindings only as a document loads. Call `BindViewModel` before `LoadDocument`, as in [Data](#data).
 
