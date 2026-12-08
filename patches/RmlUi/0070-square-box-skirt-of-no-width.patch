@@ -1,0 +1,101 @@
+From: ORYO (fork-only)
+Subject: [PATCH] A box with no rounded corner gets a skirt of no width
+
+0001 adds a one-pixel transparent skirt around every background and uniform border so rounded
+corners are smooth without multisampling. On a square box drawn as generated it smooths nothing: it draws a
+half-coverage line outside every straight edge, and its diagonal corner vertex leaves the corner pixel lighter
+than both edges, a stray pixel at the corners of every framed square. A box with no rounded corner now gets
+the skirt with no width, marked as 0030 marks a border's inner skirt: untransformed it draws nothing, and a
+renderer that widens skirts under a transform still antialiases a rotated or skewed square box.
+
+Formerly 0012-antialias-rounded-corners-only (Folio 1.x). Removable when 0001 limits itself to curved segments.
+---
+diff --git a/Source/Core/GeometryBackgroundBorder.cpp b/Source/Core/GeometryBackgroundBorder.cpp
+index b0d5e49e..1e35dbbc 100644
+--- a/Source/Core/GeometryBackgroundBorder.cpp
++++ b/Source/Core/GeometryBackgroundBorder.cpp
+@@ -21,6 +21,18 @@ float MeshUtilities::GetBackgroundAntialiasWidth()
+ 	return g_background_antialias_width;
+ }
+ 
++// The skirt AntialiasRing adds only smooths a curve while the box is drawn as generated. Along a straight, axis-aligned
++// edge it draws a half-coverage line just outside the box, and at a square corner its diagonal vertex reaches less far than
++// the edges do, so the corner pixel differs from both edges. A box with no rounded corner gets a skirt of no width instead:
++// it draws nothing untransformed, and a renderer that widens skirts under a transform (patch 0030) still opens it there.
++static bool HasRoundedCorner(const CornerSizes2& radii)
++{
++	for (const Vector2f& radius : radii)
++		if (radius.x > 0.f && radius.y > 0.f)
++			return true;
++	return false;
++}
++
+ GeometryBackgroundBorder::GeometryBackgroundBorder(Vector<Vertex>& vertices, Vector<int>& indices) : vertices(vertices), indices(indices) {}
+ 
+ BorderMetrics GeometryBackgroundBorder::ComputeBorderMetrics(Vector2f outer_position, EdgeSizes edge_sizes, Vector2f inner_size,
+@@ -127,7 +139,7 @@ void GeometryBackgroundBorder::DrawBackground(const BorderMetrics& metrics, Colo
+ 		for (size_t i = 0; i < ring.size(); i++)
+ 			ring[i] = offset_vertices + (int)i;
+ 
+-		AntialiasRing(ring);
++		AntialiasRing(ring, false, !HasRoundedCorner(metrics.outer_radii));
+ 	}
+ }
+ 
+@@ -188,13 +200,13 @@ void GeometryBackgroundBorder::DrawBorder(const BorderMetrics& metrics, EdgeSize
+ 			for (int i = 0; i < count; i++)
+ 				ring[i] = offset_vertices + 2 * i + 1;
+ 
+-			AntialiasRing(ring);
++			AntialiasRing(ring, false, !HasRoundedCorner(metrics.outer_radii));
+ 
+ 			// The inner boundary meets the background. Untransformed it stays a hard edge; the skirt opens under a transform.
+ 			for (int i = 0; i < count; i++)
+ 				ring[i] = offset_vertices + 2 * i;
+ 
+-			AntialiasRing(ring, true);
++			AntialiasRing(ring, true, true);
+ 		}
+ 	}
+ }
+@@ -264,7 +276,7 @@ void GeometryBackgroundBorder::FillBackground(int index_start)
+ 	}
+ }
+ 
+-void GeometryBackgroundBorder::AntialiasRing(const Vector<int>& ring, bool inward)
++void GeometryBackgroundBorder::AntialiasRing(const Vector<int>& ring, bool inward, bool zero_width)
+ {
+ 	// Corners are a fan of hard-edged triangles, so without this they alias unless the whole
+ 	// surface is multisampled. A renderer drawing UI straight into a composited swapchain has no
+@@ -311,7 +323,7 @@ void GeometryBackgroundBorder::AntialiasRing(const Vector<int>& ring, bool inwar
+ 		Vector2f outward = normal_in + normal_out;
+ 		const float length = Math::SquareRoot(outward.x * outward.x + outward.y * outward.y);
+ 
+-		vertices[offset_skirt + i].position = length > 0.0001f && !inward ? outer[i] + (outward / length) * width : outer[i];
++		vertices[offset_skirt + i].position = length > 0.0001f && !zero_width ? outer[i] + (outward / length) * width : outer[i];
+ 		vertices[offset_skirt + i].colour = transparent;
+ 
+ 		if (length > 0.0001f)
+@@ -321,7 +333,7 @@ void GeometryBackgroundBorder::AntialiasRing(const Vector<int>& ring, bool inwar
+ 				normal_in = normal_out;
+ 			if (normal_out == Vector2f(0.f))
+ 				normal_out = normal_in;
+-			const float marker = inward ? -MeshUtilities::BackgroundSkirtMarker : MeshUtilities::BackgroundSkirtMarker;
++			const float marker = zero_width ? -MeshUtilities::BackgroundSkirtMarker : MeshUtilities::BackgroundSkirtMarker;
+ 			vertices[offset_skirt + i].tex_coord = Vector2f(marker + Math::ATan2(normal_in.y, normal_in.x), Math::ATan2(normal_out.y, normal_out.x));
+ 		}
+ 	}
+diff --git a/Source/Core/GeometryBackgroundBorder.h b/Source/Core/GeometryBackgroundBorder.h
+index adf75d07..48ea4395 100644
+--- a/Source/Core/GeometryBackgroundBorder.h
++++ b/Source/Core/GeometryBackgroundBorder.h
+@@ -74,7 +74,8 @@ private:
+ 	/// Softens a closed boundary so it does not depend on renderer multisampling. The ring is given
+ 	/// as indices into the vertex list, in order around the shape.
+ 	/// An inward skirt is generated with no width, so it draws nothing until a renderer widens it under a transform.
+-	void AntialiasRing(const Vector<int>& ring, bool inward = false);
++	/// zero_width: the skirt lies on the boundary and draws nothing until a renderer widens it under a transform.
++	void AntialiasRing(const Vector<int>& ring, bool inward = false, bool zero_width = false);
+ 
+ 	// -- Border --
+ 	// All draw operations place the first and last vertices in the following manner.

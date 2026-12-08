@@ -1,0 +1,23 @@
+From: ORYO (fork-only)
+Subject: [PATCH] Round the font size to the nearest pixel, not down
+
+The font engine takes a whole-pixel size and ElementStyle passed (int)font_size, which cuts it down: 12dp
+text at a dp ratio of 0.666 (7.99 px) drew at 7 px and at 0.9 (10.8 px) at 10 px, so text came out up to a
+pixel smaller than the layout it was measured for, and two scales a step apart drew the same size. The size
+is rounded to the nearest pixel now.
+
+Rebased onto 2.0 (now beside its dp_ratio argument). Removable when upstream RmlUi rounds the size or passes it unrounded.
+---
+diff --git a/Source/Core/ElementStyle.cpp b/Source/Core/ElementStyle.cpp
+index e2ed1807..325baf33 100644
+--- a/Source/Core/ElementStyle.cpp
++++ b/Source/Core/ElementStyle.cpp
+@@ -1116,7 +1116,7 @@ PropertyIdSet ElementStyle::ComputeValues(Style::ComputedValues& values, const S
+ 	{
+ 		RMLUI_ZoneScopedN("FontFaceHandle");
+ 		values.font_face_handle(
+-			GetFontEngineInterface()->GetFontFaceHandle(values.font_family(), values.font_style(), values.font_weight(), (int)values.font_size(), dp_ratio));
++			GetFontEngineInterface()->GetFontFaceHandle(values.font_family(), values.font_style(), values.font_weight(), Math::RoundToInteger(values.font_size()), dp_ratio));
+ 	}
+ 
+ 	// Next, pass inheritable dirty properties onto our children
