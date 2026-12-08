@@ -93,6 +93,15 @@ void UFolioMarkerDocument::OnRegister()
 
 	Host->SetSizeToContent(bSizeToContent);
 
+	TWeakObjectPtr<UFolioMarkerDocument> WeakThis(this);
+	Host->OnDocumentHidden = [WeakThis]
+	{
+		if (UFolioMarkerDocument* Marker = WeakThis.Get())
+		{
+			Marker->OnDocumentHidden.Broadcast();
+		}
+	};
+
 	LiveMarkers.AddUnique(this);
 	FFolioMarkerLayer::EnsureAttached(World);
 
@@ -521,6 +530,22 @@ void UFolioMarkerDocument::MarkDirty()
 	if (Host.IsValid())
 	{
 		Host->MarkDirty(TEXT("game code"));
+	}
+}
+
+void UFolioMarkerDocument::HideDocument()
+{
+	if (Host.IsValid())
+	{
+		Host->HideDocument();
+	}
+}
+
+void UFolioMarkerDocument::ShowDocument()
+{
+	if (Host.IsValid())
+	{
+		Host->ShowDocument();
 	}
 }
 

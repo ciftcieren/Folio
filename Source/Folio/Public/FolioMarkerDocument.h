@@ -270,6 +270,25 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Folio")
 	void MarkDirty();
 
+	/**
+	 * Hides the document, playing every `exit-animation` in it first, then broadcasts OnDocumentHidden. A marker
+	 * that leaves, a speech bubble fading out, keeps drawing until its exits end.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "Folio")
+	void HideDocument();
+
+	/** Shows a document hidden by HideDocument again, cancelling any exit still playing. */
+	UFUNCTION(BlueprintCallable, Category = "Folio")
+	void ShowDocument();
+
+	/**
+	 * The document finished leaving after HideDocument. Broadcast during the marker's own tick: destroy the
+	 * component on a later tick, not from the handler.
+	 */
+	DECLARE_DYNAMIC_MULTICAST_DELEGATE(FFolioMarkerDocumentHidden);
+	UPROPERTY(BlueprintAssignable, Category = "Folio")
+	FFolioMarkerDocumentHidden OnDocumentHidden;
+
 	/** Where this marker landed last frame, in viewport pixels. Only meaningful while it is visible. */
 	UFUNCTION(BlueprintPure, Category = "Folio")
 	FVector2D GetScreenPosition() const { return ScreenPosition; }
