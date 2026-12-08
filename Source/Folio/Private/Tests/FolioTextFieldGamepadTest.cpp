@@ -45,7 +45,7 @@ namespace
 		FString Absolute;
 	};
 
-	FKeyEvent MakeKey(const FKey& Key)
+	FKeyEvent PadKey(const FKey& Key)
 	{
 		return FKeyEvent(Key, FModifierKeysState(), 0, false, 0, 0);
 	}
@@ -91,17 +91,17 @@ bool FFolioTextFieldGamepadTest::RunTest(const FString&)
 	TestTrue(TEXT("a focused text field takes text"), Canvas->GetHost().IsTakingText());
 
 	// A keyboard letter stays in the field, even though S also means down outside it.
-	Canvas->OnKeyDown(Geometry, MakeKey(EKeys::S));
-	Canvas->OnKeyUp(Geometry, MakeKey(EKeys::S));
+	Canvas->OnKeyDown(Geometry, PadKey(EKeys::S));
+	Canvas->OnKeyUp(Geometry, PadKey(EKeys::S));
 	TestEqual(TEXT("a letter does not navigate out of the field"), FocusId(*Canvas), FString(TEXT("name")));
 
 	// A pad button with no navigation meaning is not claimed on press or on release.
-	TestFalse(TEXT("an unbound pad button is not handled on press"), Canvas->OnKeyDown(Geometry, MakeKey(EKeys::Gamepad_Special_Left)).IsEventHandled());
-	TestFalse(TEXT("nor on release"), Canvas->OnKeyUp(Geometry, MakeKey(EKeys::Gamepad_Special_Left)).IsEventHandled());
+	TestFalse(TEXT("an unbound pad button is not handled on press"), Canvas->OnKeyDown(Geometry, PadKey(EKeys::Gamepad_Special_Left)).IsEventHandled());
+	TestFalse(TEXT("nor on release"), Canvas->OnKeyUp(Geometry, PadKey(EKeys::Gamepad_Special_Left)).IsEventHandled());
 
 	// The d-pad navigates out of the field, and its release is paired with the press.
-	TestTrue(TEXT("d-pad down is handled in a text field"), Canvas->OnKeyDown(Geometry, MakeKey(EKeys::Gamepad_DPad_Down)).IsEventHandled());
-	TestTrue(TEXT("and so is its release"), Canvas->OnKeyUp(Geometry, MakeKey(EKeys::Gamepad_DPad_Down)).IsEventHandled());
+	TestTrue(TEXT("d-pad down is handled in a text field"), Canvas->OnKeyDown(Geometry, PadKey(EKeys::Gamepad_DPad_Down)).IsEventHandled());
+	TestTrue(TEXT("and so is its release"), Canvas->OnKeyUp(Geometry, PadKey(EKeys::Gamepad_DPad_Down)).IsEventHandled());
 	TestEqual(TEXT("d-pad down moves focus out of the field"), FocusId(*Canvas), FString(TEXT("after")));
 
 	return true;

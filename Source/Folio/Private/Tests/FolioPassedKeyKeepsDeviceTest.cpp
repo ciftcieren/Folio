@@ -67,7 +67,7 @@ namespace FolioPassedKeyKeepsDeviceTest
 		int32 Old = 0;
 	};
 
-	FKeyEvent MakeKey(const FKey& Key)
+	FKeyEvent PassedKey(const FKey& Key)
 	{
 		return FKeyEvent(Key, FModifierKeysState(), 0, false, 0, 0);
 	}
@@ -116,15 +116,15 @@ bool FFolioPassedKeyKeepsDeviceTest::RunTest(const FString&)
 	Canvas->GetDocument()->GetElementById("b")->Focus(false);
 	Canvas->Tick(Geometry, 0.1, 0.1f);
 
-	const FReply Walk = Canvas->OnKeyDown(Geometry, MakeKey(EKeys::W));
-	Canvas->OnKeyUp(Geometry, MakeKey(EKeys::W));
+	const FReply Walk = Canvas->OnKeyDown(Geometry, PassedKey(EKeys::W));
+	Canvas->OnKeyUp(Geometry, PassedKey(EKeys::W));
 	TestFalse(TEXT("W goes on to the game"), Walk.IsEventHandled());
 	TestEqual(TEXT("W leaves the device on the mouse"), FFolioModule::Get().GetInputDevice(), Folio::EInputDevice::Mouse);
 	const Rml::Element* Focus = Canvas->GetContext()->GetFocusElement();
 	TestTrue(TEXT("W leaves focus where the click put it"), Focus && Focus->GetId() == "b");
 
-	const FReply Tab = Canvas->OnKeyDown(Geometry, MakeKey(EKeys::Tab));
-	Canvas->OnKeyUp(Geometry, MakeKey(EKeys::Tab));
+	const FReply Tab = Canvas->OnKeyDown(Geometry, PassedKey(EKeys::Tab));
+	Canvas->OnKeyUp(Geometry, PassedKey(EKeys::Tab));
 	TestTrue(TEXT("Tab stays with the document"), Tab.IsEventHandled());
 	TestEqual(TEXT("Tab switches the device to the keyboard"), FFolioModule::Get().GetInputDevice(), Folio::EInputDevice::Keyboard);
 
@@ -142,9 +142,9 @@ bool FFolioPassedKeyKeepsDeviceTest::RunTest(const FString&)
 	// kept from a game that keeps its input under the window (it walked the character while a search was typed).
 	Canvas->GetDocument()->GetElementById("t")->Focus(false);
 	Canvas->Tick(Geometry, 0.4, 0.1f);
-	const FReply Typed = Canvas->OnKeyDown(Geometry, MakeKey(EKeys::W));
+	const FReply Typed = Canvas->OnKeyDown(Geometry, PassedKey(EKeys::W));
 	Canvas->OnKeyChar(Geometry, FCharacterEvent(TEXT('w'), FModifierKeysState(), 0, false));
-	const FReply TypedUp = Canvas->OnKeyUp(Geometry, MakeKey(EKeys::W));
+	const FReply TypedUp = Canvas->OnKeyUp(Geometry, PassedKey(EKeys::W));
 	Canvas->Tick(Geometry, 0.5, 0.1f);
 	TestTrue(TEXT("W typed into a field is kept from the game"), Typed.IsEventHandled());
 	TestTrue(TEXT("its release too"), TypedUp.IsEventHandled());

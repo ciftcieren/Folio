@@ -43,7 +43,7 @@ namespace FolioHoverHandsFocusTest
 		FString Absolute;
 	};
 
-	FKeyEvent MakeKey(const FKey& Key)
+	FKeyEvent HoverKey(const FKey& Key)
 	{
 		return FKeyEvent(Key, FModifierKeysState(), 0, false, 0, 0);
 	}
@@ -95,26 +95,26 @@ bool FFolioHoverHandsFocusTest::RunTest(const FString&)
 
 	// Clicked a, pointer resting on b: the keyboard's first down starts from b.
 	UseMouse(*Canvas, "a", 50);
-	Canvas->OnKeyDown(Geometry, MakeKey(EKeys::Down));
-	Canvas->OnKeyUp(Geometry, MakeKey(EKeys::Down));
+	Canvas->OnKeyDown(Geometry, HoverKey(EKeys::Down));
+	Canvas->OnKeyUp(Geometry, HoverKey(EKeys::Down));
 	TestEqual(TEXT("the keyboard navigates from the hovered row"), FocusId(*Canvas), FString(TEXT("c")));
 
 	// The same for the pad.
 	UseMouse(*Canvas, "a", 50);
-	Canvas->OnKeyDown(Geometry, MakeKey(EKeys::Gamepad_DPad_Down));
-	Canvas->OnKeyUp(Geometry, MakeKey(EKeys::Gamepad_DPad_Down));
+	Canvas->OnKeyDown(Geometry, HoverKey(EKeys::Gamepad_DPad_Down));
+	Canvas->OnKeyUp(Geometry, HoverKey(EKeys::Gamepad_DPad_Down));
 	TestEqual(TEXT("the pad navigates from the hovered row"), FocusId(*Canvas), FString(TEXT("c")));
 
 	// Typing in the text field with the pointer on a: S is a letter, focus stays in the field.
 	UseMouse(*Canvas, "t", 10);
-	Canvas->OnKeyDown(Geometry, MakeKey(EKeys::S));
-	Canvas->OnKeyUp(Geometry, MakeKey(EKeys::S));
+	Canvas->OnKeyDown(Geometry, HoverKey(EKeys::S));
+	Canvas->OnKeyUp(Geometry, HoverKey(EKeys::S));
 	TestEqual(TEXT("a field being typed into keeps the keys"), FocusId(*Canvas), FString(TEXT("t")));
 
 	// Pointer on x, which the keyboard may not focus: the key starts from the clicked row as before.
 	UseMouse(*Canvas, "a", 170);
-	Canvas->OnKeyDown(Geometry, MakeKey(EKeys::Down));
-	Canvas->OnKeyUp(Geometry, MakeKey(EKeys::Down));
+	Canvas->OnKeyDown(Geometry, HoverKey(EKeys::Down));
+	Canvas->OnKeyUp(Geometry, HoverKey(EKeys::Down));
 	TestEqual(TEXT("a control the keyboard may not focus is passed over"), FocusId(*Canvas), FString(TEXT("b")));
 
 	FFolioModule::Get().SetInputDevice(Folio::EInputDevice::Keyboard);
