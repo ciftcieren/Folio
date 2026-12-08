@@ -285,7 +285,7 @@ public:
 	 * The document finished leaving after HideDocument. Broadcast during the marker's own tick: destroy the
 	 * component on a later tick, not from the handler.
 	 */
-	DECLARE_DYNAMIC_MULTICAST_DELEGATE(FFolioMarkerDocumentHidden);
+	DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FFolioMarkerDocumentHidden, UFolioMarkerDocument*, Marker);
 	UPROPERTY(BlueprintAssignable, Category = "Folio")
 	FFolioMarkerDocumentHidden OnDocumentHidden;
 

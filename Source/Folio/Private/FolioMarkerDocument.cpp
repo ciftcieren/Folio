@@ -98,7 +98,7 @@ void UFolioMarkerDocument::OnRegister()
 	{
 		if (UFolioMarkerDocument* Marker = WeakThis.Get())
 		{
-			Marker->OnDocumentHidden.Broadcast();
+			Marker->OnDocumentHidden.Broadcast(Marker);
 		}
 	};
 
