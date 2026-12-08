@@ -1,5 +1,7 @@
 #include "FolioDrawList.h"
 
+#include "ProfilingDebugging/CpuProfilerTrace.h"
+
 #include "Engine/Texture.h"
 
 namespace
@@ -15,20 +17,24 @@ namespace
 		// approximating it lands #1f1f28 on (22,22,34) instead of (31,31,40). UI colours are dark, which
 		// is precisely where the two disagree most.
 		// Not decoded when the destination is already encoded, which is the case after the tonemapper.
+		constexpr float ByteToUnit = 1.0f / 255.0f;
 		FLinearColor Linear = bDecodeSrgb
 			? FLinearColor::FromSRGBColor(Color)
-			: FLinearColor(Color.R / 255.0f, Color.G / 255.0f, Color.B / 255.0f, 1.0f);
+			: FLinearColor(Color.R * ByteToUnit, Color.G * ByteToUnit, Color.B * ByteToUnit, 1.0f);
 
 		// Alpha is coverage, not a colour, and must not be decoded.
-		Linear.A = Color.A / 255.0f;
+		Linear.A = Color.A * ByteToUnit;
 		return Linear;
 	}
 }
 
 void FFolioDrawList::Convert(const TArray<FSlateVertex>& Vertices, const TArray<SlateIndex>& Indices,
-	const FVector2f Offset, const bool bUnpremultiply, const bool bDecodeSrgb, FFolioDraw& OutDraw)
+	const FVector2f Offset, const bool bUnpremultiply, const bool bDecodeSrgb, FFolioDraw& OutDraw,
+	const FSlateRenderTransform* Transform)
 {
-	OutDraw.Vertices.Reserve(Vertices.Num());
+	const int32 FirstVertex = OutDraw.Vertices.Num();
+	OutDraw.Vertices.SetNumUninitialized(FirstVertex + Vertices.Num(), EAllowShrinking::No);
+	FFolioUIVertex* Written = OutDraw.Vertices.GetData() + FirstVertex;
 	for (const FSlateVertex& Vertex : Vertices)
 	{
 		FColor Color = Vertex.Color;
@@ -45,79 +51,133 @@ void FFolioDrawList::Convert(const TArray<FSlateVertex>& Vertices, const TArray<
 			Color.B = uint8(FMath::Clamp(FMath::RoundToInt(float(Color.B) / Alpha), 0, 255));
 		}
 
-		FFolioUIVertex& Out = OutDraw.Vertices.AddDefaulted_GetRef();
+		FFolioUIVertex& Out = *Written++;
 		Out.Position = FVector2f(Vertex.Position) + Offset;
+		if (Transform)
+		{
+			Out.Position = FVector2f(TransformPoint(*Transform, Out.Position));
+		}
 		Out.UV = FVector2f(Vertex.TexCoords[0], Vertex.TexCoords[1]);
 		Out.Color = ToLinear(Color, bDecodeSrgb);
 	}
 
-	OutDraw.Indices.Reserve(Indices.Num());
-	for (const SlateIndex Index : Indices)
+	const uint32 Base = uint32(FirstVertex);
+	if (sizeof(SlateIndex) == sizeof(uint32) && Base == 0)
 	{
-		OutDraw.Indices.Add(static_cast<uint32>(Index));
+		OutDraw.Indices.Append(reinterpret_cast<const uint32*>(Indices.GetData()), Indices.Num());
 	}
+	else
+	{
+		const int32 FirstIndex = OutDraw.Indices.Num();
+		OutDraw.Indices.SetNumUninitialized(FirstIndex + Indices.Num(), EAllowShrinking::No);
+		uint32* Out = OutDraw.Indices.GetData() + FirstIndex;
+		for (const SlateIndex Index : Indices)
+		{
+			*Out++ = Base + static_cast<uint32>(Index);
+		}
+	}
+}
+
+FFolioDraw& FFolioDrawList::StartDraw()
+{
+	if (NumUsed >= NumRecycled)
+	{
+		TrimRecycled();
+		return Draws.AddDefaulted_GetRef();
+	}
+
+	// Reused in place: a recycled draw keeps the capacity of its vertex and index arrays, which is the point.
+	FFolioDraw& Draw = Draws[NumUsed++];
+	Draw.Kind = FFolioDraw::EKind::Geometry;
+	Draw.Vertices.Reset();
+	Draw.Indices.Reset();
+	Draw.Texture.Reset();
+	Draw.bMasked = false;
+	Draw.bMaskInverted = false;
+	Draw.bTiles = false;
+	Draw.bStraightAlpha = false;
+	Draw.Field = FVector4f::Zero();
+	Draw.Effect = FVector4f::Zero();
+	Draw.Scissor = FIntRect(0, 0, 0, 0);
+	return Draw;
+}
+
+void FFolioDrawList::Recycle(TArray<FFolioDraw>&& Old)
+{
+	if (!Draws.IsEmpty() || Old.IsEmpty())
+	{
+		return;
+	}
+	Draws = MoveTemp(Old);
+	NumRecycled = Draws.Num();
+	NumUsed = 0;
 }
 
 void FFolioDrawList::AddTriangles(const TArray<FSlateVertex>& Vertices, const TArray<SlateIndex>& Indices,
 	UTexture* Texture, const FVector2f Offset, const bool bMasked, const bool bMaskInverted,
-	const bool bTiles, const bool bStraightAlpha)
+	const bool bTiles, const bool bStraightAlpha, const FSlateRenderTransform* Transform)
 {
+	TRACE_CPUPROFILER_EVENT_SCOPE(FolioDrawList_AddTriangles);
+
 	if (Indices.Num() < 3 || !Texture)
 	{
 		return;
 	}
 
-	FFolioDraw Draw;
+	FFolioDraw& Draw = StartDraw();
 	Draw.Kind = FFolioDraw::EKind::Geometry;
 	Draw.Texture.Reset(Texture);
 	Draw.bMasked = bMasked;
 	Draw.bMaskInverted = bMaskInverted;
 	Draw.bTiles = bTiles;
 	Draw.bStraightAlpha = bStraightAlpha;
-	Convert(Vertices, Indices, Offset, /*bUnpremultiply*/ false, bDecodeSrgb, Draw);
+	Convert(Vertices, Indices, Offset, /*bUnpremultiply*/ false, bDecodeSrgb, Draw, Transform);
 
 	Draw.Scissor = Scissor;
-	Draws.Add(MoveTemp(Draw));
 }
 
 void FFolioDrawList::AddField(const TArray<FSlateVertex>& Vertices, const TArray<SlateIndex>& Indices,
 	UTexture* Texture, const FVector2f Offset, const FVector4f Field, const FVector4f Effect,
-	const bool bMasked, const bool bMaskInverted)
+	const bool bMasked, const bool bMaskInverted, const FSlateRenderTransform* Transform)
 {
-	AddFieldAt(Vertices, Indices, Texture, Offset, Field, Effect, bMasked, bMaskInverted, Scissor);
+	TRACE_CPUPROFILER_EVENT_SCOPE(FolioDrawList_AddField);
+
+	AddFieldAt(Vertices, Indices, Texture, Offset, Field, Effect, bMasked, bMaskInverted, Scissor, Transform);
 }
 
 void FFolioDrawList::AddFieldAt(const TArray<FSlateVertex>& Vertices, const TArray<SlateIndex>& Indices,
 	UTexture* Texture, const FVector2f Offset, const FVector4f Field, const FVector4f Effect,
-	const bool bMasked, const bool bMaskInverted, const FIntRect& InScissor)
+	const bool bMasked, const bool bMaskInverted, const FIntRect& InScissor, const FSlateRenderTransform* Transform)
 {
 	if (Indices.Num() < 3 || !Texture)
 	{
 		return;
 	}
 
-	FFolioDraw Draw;
+	FFolioDraw& Draw = StartDraw();
 	Draw.Kind = FFolioDraw::EKind::Field;
 	Draw.Texture.Reset(Texture);
 	Draw.bMasked = bMasked;
 	Draw.bMaskInverted = bMaskInverted;
 	Draw.Field = Field;
 	Draw.Effect = Effect;
-	Convert(Vertices, Indices, Offset, /*bUnpremultiply*/ true, bDecodeSrgb, Draw);
+	Convert(Vertices, Indices, Offset, /*bUnpremultiply*/ true, bDecodeSrgb, Draw, Transform);
 
 	Draw.Scissor = InScissor;
-	Draws.Add(MoveTemp(Draw));
 }
 
 void FFolioDrawList::AddClipMask(const Rml::ClipMaskOperation Operation,
-	const TArray<FSlateVertex>& Vertices, const TArray<SlateIndex>& Indices, const FVector2f Offset)
+	const TArray<FSlateVertex>& Vertices, const TArray<SlateIndex>& Indices, const FVector2f Offset,
+	const FSlateRenderTransform* Transform)
 {
+	TRACE_CPUPROFILER_EVENT_SCOPE(FolioDrawList_AddClipMask);
+
 	if (Indices.Num() < 3)
 	{
 		return;
 	}
 
-	FFolioDraw Draw;
+	FFolioDraw& Draw = StartDraw();
 	switch (Operation)
 	{
 	case Rml::ClipMaskOperation::Set:
@@ -135,14 +195,14 @@ void FFolioDrawList::AddClipMask(const Rml::ClipMaskOperation Operation,
 		break;
 	}
 
-	Convert(Vertices, Indices, Offset, /*bUnpremultiply*/ false, bDecodeSrgb, Draw);
+	Convert(Vertices, Indices, Offset, /*bUnpremultiply*/ false, bDecodeSrgb, Draw, Transform);
 	Draw.Scissor = Scissor;
-	Draws.Add(MoveTemp(Draw));
 }
 
 int32 FFolioDrawList::CountTriangles() const
 {
 	int32 Total = 0;
+	TrimRecycled();
 	for (const FFolioDraw& Draw : Draws)
 	{
 		if (Draw.Kind == FFolioDraw::EKind::Geometry || Draw.Kind == FFolioDraw::EKind::Field)

@@ -16,6 +16,9 @@ const SITE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(SITE, '..');
 const OUT = path.join(SITE, '_site');
 const REPO = 'https://github.com/Fogspire/Folio';
+/** The gallery has no markdown of its own: it is built from the Tutorials table in docs/README.md. */
+const GALLERY_SRC = 'docs/gallery';
+const GALLERY_OUT = 'docs/gallery.html';
 const BRANCH = 'main';
 
 const VIDEO_URL = /^https:\/\/github\.com\/user-attachments\/assets\/[0-9a-f-]+$/i;
@@ -127,6 +130,7 @@ const ICON = {
 	edit: '<path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="m13.5 6.5 4 4"/>',
 	repo: '<path d="M5 4h11a2 2 0 0 1 2 2v14H7a2 2 0 0 1-2-2V4z"/><path d="M5 18a2 2 0 0 1 2-2h11"/><path d="M9 8h5"/>',
 	play: '<path d="M8 5.5v13l11-6.5z" fill="currentColor" stroke="none"/>',
+	heart: '<path d="M12 20.5s-7.5-4.6-7.5-10.1A4.4 4.4 0 0 1 12 7.6a4.4 4.4 0 0 1 7.5 2.8c0 5.5-7.5 10.1-7.5 10.1z" fill="currentColor" stroke="none"/>',
 };
 const icon = (name, cls = '') => `<svg class="icon ${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICON[name]}</svg>`;
 
@@ -269,12 +273,18 @@ function buildNav()
 	const groups = [];
 	const seen = new Set();
 	let group = null;
+	let sub = null;
 	for (const tok of lexer)
 	{
 		if (tok.type === 'heading' && tok.depth === 2)
 		{
 			group = { title: tok.text, items: [] };
 			groups.push(group);
+			sub = null;
+		}
+		else if (tok.type === 'heading' && tok.depth === 3 && group)
+		{
+			sub = tok.text;
 		}
 		else if (tok.type === 'table' && group)
 		{
@@ -291,7 +301,7 @@ function buildNav()
 					continue;
 				}
 				seen.add(src);
-				group.items.push({ src, title: link.text, desc: row[1]?.text ?? '' });
+				group.items.push({ src, title: link.text, desc: row[1]?.text ?? '', sub });
 			}
 		}
 	}
@@ -405,6 +415,21 @@ function searchBox()
 </div>`;
 }
 
+/** The Support button for the site bars, and the popup it opens with the overview's Support Folio section in it. */
+function supportButton()
+{
+	const section = findSection(sectionTree(read('docs/overview.md')), 'Support Folio');
+	if (!section)
+	{
+		return '';
+	}
+	return `<button type="button" class="nav-support" popovertarget="support-pop">${icon('heart', 'heart')}<span>Support</span></button>
+<div class="support-pop" id="support-pop" popover>
+<p class="support-pop-head">Support Folio</p>
+${new Marked().parse(section.body)}
+</div>`;
+}
+
 function docsHeader(outRel)
 {
 	const r = (p) => relativeUrl(outRel, p);
@@ -414,6 +439,8 @@ function docsHeader(outRel)
 <a class="topbar-docs" href="${r('docs/index.html')}">Docs</a>
 ${searchBox()}
 <nav class="topbar-links" aria-label="Site">
+<a class="nav-download" href="${r('docs/download.html')}">Download</a>
+${supportButton()}
 <a href="${r('changelog.html')}">${VERSION}</a>
 </nav>
 ${repoTools()}
@@ -423,18 +450,41 @@ ${repoTools()}
 function railHtml(nav, outRel, currentSrc)
 {
 	const r = (p) => relativeUrl(outRel, p);
-	const groups = nav.map((g) => `<section><h2>${escapeHtml(g.title)}</h2><ul>${g.items.map((it) =>
+	const link = (it) =>
 	{
 		const cur = it.src === currentSrc ? ' aria-current="page"' : '';
 		return `<li><a href="${r(PAGES.get(it.src))}"${cur}>${escapeHtml(it.title)}</a></li>`;
-	}).join('')}</ul></section>`).join('');
-	const overview = currentSrc === 'docs/README.md' ? ' aria-current="page"' : '';
+	};
+	const groups = nav.map((g) => `<section><h2>${escapeHtml(g.title)}</h2>${subgroups(g.items).map(({ sub, items }) => sub
+		// Collapsed unless it holds the page being read, so a long tutorial list stays one line per genre.
+		? `<details class="rail-sub"${items.some((it) => it.src === currentSrc) ? ' open' : ''}><summary>${escapeHtml(sub)}<span>${items.length}</span></summary><ul>${items.map(link).join('')}</ul></details>`
+		: `<ul>${items.map(link).join('')}</ul>`).join('')}</section>`).join('');
+	const current = (src) => (currentSrc === src ? ' aria-current="page"' : '');
 	return `<nav class="rail" id="rail" aria-label="Documentation">
 <div class="rail-inner">
-<ul class="rail-top"><li><a href="${r('docs/index.html')}"${overview}>Overview</a></li><li><a href="${r('changelog.html')}"${currentSrc === 'CHANGELOG.md' ? ' aria-current="page"' : ''}>Changelog</a></li></ul>
+<ul class="rail-top"><li><a href="${r('docs/index.html')}"${current('docs/README.md')}>Overview</a></li><li><a href="${r(GALLERY_OUT)}"${current(GALLERY_SRC)}>Gallery</a></li><li><a href="${r('changelog.html')}"${current('CHANGELOG.md')}>Changelog</a></li></ul>
 ${groups}
 </div>
 </nav>`;
+}
+
+/** A group's items split into runs by their H3 subheading, in order. Items before any H3 form a run with no name. */
+function subgroups(items)
+{
+	const runs = [];
+	for (const it of items)
+	{
+		const last = runs[runs.length - 1];
+		if (last && last.sub === it.sub)
+		{
+			last.items.push(it);
+		}
+		else
+		{
+			runs.push({ sub: it.sub ?? null, items: [it] });
+		}
+	}
+	return runs;
 }
 
 function tocHtml(toc)
@@ -475,12 +525,21 @@ ${edit}
 </footer>`;
 }
 
+/** Sections about one product, coloured as the landing page colours its button: Studio yellow, Unreal blue. */
+const PRODUCT_HEADINGS = {
+	'docs/download.md': { 'folio-studio': 'studio', 'folio-in-unreal': 'unreal' },
+};
+
 function docPage({ src, outRel, md, nav, flat, titleOverride, editSrc = src, extraClass = '' })
 {
 	let { html, toc } = renderMarkdown(md, src, outRel);
 	if (src === 'docs/README.md')
 	{
 		html = docsHomeHtml(html, nav, outRel);
+	}
+	for (const [id, product] of Object.entries(PRODUCT_HEADINGS[src] ?? {}))
+	{
+		html = html.replace(`<h2 id="${id}">`, `<h2 id="${id}" class="product product-${product}">`);
 	}
 	const title = titleOverride ?? pageTitle(src);
 	return head({ title: `${title} · Folio`, description: pageDescription(md), outRel, bodyClass: `docs ${extraClass}`.trim() })
@@ -538,9 +597,19 @@ function landingPage(nav)
 	const introTokens = new Marked().lexer(top.body).filter((t) => t.type === 'paragraph');
 	const lead = introTokens[0];
 	const tagline = /^\*\*(.+?)\*\*\s*/.exec(lead.text);
-	const leadRest = tagline ? lead.text.slice(tagline[0].length) : lead.text;
 	const firstVideo = introTokens.find((t) => VIDEO_URL.test(t.text.trim()));
-	const outro = introTokens.filter((t) => t !== lead && t !== firstVideo).map((t) => t.raw).join('\n');
+	// A showcase on YouTube is written as its poster image linking to the video: [![alt](poster)](https://youtu.be/<id>).
+	const youtubePattern = /^\[!\[([^\]]*)\]\(([^)]+)\)\]\(https:\/\/youtu\.be\/([\w-]+)\)$/;
+	const youtubeToken = introTokens.find((t) => youtubePattern.test(t.text.trim()));
+	const youtube = youtubeToken && youtubePattern.exec(youtubeToken.text.trim());
+	const outro = introTokens.filter((t) => t !== lead && t !== firstVideo && t !== youtubeToken).map((t) => t.raw).join('\n');
+
+	// The download panel: the Download section's link, and its sentence after the link.
+	const download = findSection(tree, 'Download');
+	const downloadPara = new Marked().lexer(download.body).find((t) => t.type === 'paragraph');
+	const downloadLink = /^\*\*\[[^\]]+\]\(([^)]+)\)\*\*:?\s*/.exec(downloadPara.text);
+	const downloadHref = resolveHref(downloadLink[1], 'docs/overview.md', outRel);
+	const downloadNote = downloadPara.text.slice(downloadLink[0].length);
 
 	const start = findSection(tree, 'Get started');
 	const startLexed = new Marked().lexer(start.body);
@@ -552,19 +621,20 @@ function landingPage(nav)
 		return link ? { href: resolveHref(link.href, 'docs/overview.md', outRel), label: link.text, desc: stripTags(new Marked().parseInline(row[1].text)) } : null;
 	}).filter(Boolean);
 
-	// One job per ink: red is the single action, blue goes somewhere, yellow is where traps live.
-	const ink = (l, i) => (i === 0 ? 'red' : /troubleshoot|gap/i.test(l.label) ? 'yellow' : 'blue');
-	const buttons = startLinks.map((l, i) => `<li class="ctl ctl-${ink(l, i)}${i === 0 ? ' ctl-start' : ''}">
-<a href="${escapeHtml(l.href)}"><span class="ctl-cap" aria-hidden="true"></span><span class="ctl-label">${i === 0 ? '<b>Start</b>' : ''}${escapeHtml(l.label.replace(/\.md$/, ''))}</span></a>
+	// One job per ink: red is the download, blue goes somewhere, yellow is where traps live.
+	const ink = (l) => (/troubleshoot|gap/i.test(l.label) ? 'yellow' : 'blue');
+	const buttons = startLinks.map((l) => `<li class="ctl ctl-${ink(l)}">
+<a href="${escapeHtml(l.href)}"><span class="ctl-cap" aria-hidden="true"></span><span class="ctl-label">${escapeHtml(l.label.replace(/\.md$/, ''))}</span></a>
 <p>${escapeHtml(l.desc)}</p></li>`).join('\n');
 
-	const showcase = findSection(tree, 'Showcase');
 	const why = findSection(tree, 'Why Folio');
 	const production = findSection(tree, 'Production Features');
 	const inBox = findSection(tree, 'In the box');
 	const platform = findSection(tree, 'Platform support');
 	const license = findSection(tree, 'License');
-	const latest = sectionTree(read('CHANGELOG.md')).children[0].children[0];
+	const support = findSection(tree, 'Support Folio');
+	// The newest released version; an Unreleased section is work in progress, not a release.
+	const latest = sectionTree(read('CHANGELOG.md')).children[0].children.find((c) => !/unreleased/i.test(c.title));
 
 	const stages = why.children.map((c, i) =>
 	{
@@ -597,9 +667,11 @@ function landingPage(nav)
 <nav class="marquee-nav" aria-label="Site">
 <a class="mn-home" href="${r('index.html')}" aria-current="page">Folio <span>${VERSION}</span></a>
 <a href="${r('docs/index.html')}">Docs</a>
+<a class="nav-download" href="${downloadHref}">Download</a>
 <a href="${r('docs/studio.html')}">Studio</a>
 <a href="${r('docs/known_gaps.html')}">Known gaps</a>
 <a href="${r('changelog.html')}">Changelog</a>
+${supportButton()}
 </nav>
 ${repoTools()}
 </header>
@@ -614,37 +686,41 @@ ${repoTools()}
 <main id="main">
 <section class="cabinet">
 <div class="bezel">
-<div class="screen-glass">${firstVideo ? `<video src="${firstVideo.text.trim()}" autoplay muted loop playsinline preload="metadata" aria-label="Folio showcase"></video>
+${youtube ? `<div class="screen-glass paused" data-youtube="${escapeHtml(youtube[3])}">
+<img src="${resolveHref(youtube[2], 'docs/overview.md', outRel)}" alt="${escapeHtml(youtube[1])}">
+<button type="button" class="screen-play" aria-label="Play the Folio showcase">${icon('play')}</button>
+</div>` : `<div class="screen-glass">${firstVideo ? `<video src="${firstVideo.text.trim()}" autoplay muted loop playsinline preload="metadata" aria-label="Folio showcase"></video>
 <button type="button" class="screen-play" aria-label="Play the showcase">${icon('play')}</button>` : ''}</div>
-<button type="button" class="loop-toggle" aria-pressed="false">Pause</button>
+<button type="button" class="loop-toggle" aria-pressed="false">Pause</button>`}
 </div>
 <div class="deck">
 <div class="instruction-card">
-${render(leadRest)}
+<a class="download" href="${downloadHref}"><span class="ctl-cap" aria-hidden="true"></span><span class="download-text"><b>Download</b><span>Folio and Folio Studio ${VERSION} for Windows</span></span></a>
+${render(downloadNote.charAt(0).toUpperCase() + downloadNote.slice(1)).replace('<p>', '<p class="download-note">')}
 ${requirement ? `<p class="req">${new Marked().parseInline(requirement.text)}</p>` : ''}
 </div>
 <ul class="controls" aria-label="Get started">
 ${buttons}
 </ul>
 </div>
+${support ? `<section class="support" id="support-folio" aria-labelledby="support-head">
+<h2 id="support-head">Support Folio</h2>
+${render(support.body)}
+</section>` : ''}
+</section>
+
+<section class="game-select" aria-labelledby="in-the-box">
+<h2 id="in-the-box" class="band-head">In the box</h2>
+<div class="gs-intro">${render(inBox.body).replace(/href="[^"]*docs\/index\.html#tutorials"/, `href="${r(GALLERY_OUT)}"`)}</div>
+<div class="gs">
+<ul class="gs-list" role="tablist" aria-label="In the box" aria-orientation="vertical">${gameList}</ul>
+<div class="gs-screen">${gamePanels}</div>
+</div>
 </section>
 
 <section class="attract" aria-labelledby="why">
 <h2 id="why" class="band-head">Why Folio</h2>
 ${stages}
-</section>
-
-<section class="showcase" aria-labelledby="showcase">
-<h2 id="showcase" class="band-head">Showcase</h2>
-<div class="showcase-body">${render(showcase.body)}</div>
-</section>
-
-<section class="game-select" aria-labelledby="in-the-box">
-<h2 id="in-the-box" class="band-head">In the box</h2>
-<div class="gs">
-<ul class="gs-list" role="tablist" aria-label="In the box" aria-orientation="vertical">${gameList}</ul>
-<div class="gs-screen">${gamePanels}</div>
-</div>
 </section>
 
 <div class="manual">
@@ -676,6 +752,63 @@ ${footerHtml(outRel, 'docs/overview.md')}
 `;
 	indexPage(md, outRel, 'Folio');
 	return html;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Gallery: every tutorial as a screenshot, grouped by the H3 genres under Tutorials.
+
+/** The first image or video a page shows: { video, url } with the url relative to the gallery, or null. */
+function firstMedia(src)
+{
+	const md = read(src);
+	const image = md.match(/!\[[^\]]*\]\(([^)\s]+)/);
+	// A bare attachment URL on its own line is a video; the same URL inside ![]() is an image.
+	const video = md.match(/^(https:\/\/github\.com\/user-attachments\/assets\/[0-9a-f-]+)\s*$/im);
+	if (video && (!image || video.index < image.index))
+	{
+		return { video: true, url: video[1] };
+	}
+	return image ? { video: false, url: resolveHref(image[1], src, GALLERY_OUT) } : null;
+}
+
+function galleryPage(nav)
+{
+	const outRel = GALLERY_OUT;
+	const r = (p) => relativeUrl(outRel, p);
+	const tutorials = nav.find((g) => g.title === 'Tutorials');
+	const sections = tutorials ? subgroups(tutorials.items) : [];
+	const slug = new GithubSlugger();
+	const body = sections.map(({ sub, items }) => `<section class="gallery-group">
+<h2 id="${slug.slug(sub ?? 'Tutorials')}">${escapeHtml(sub ?? 'Tutorials')}</h2>
+<ul class="gallery">${items.map((it) =>
+	{
+		const media = firstMedia(it.src);
+		// The #t fragment makes the browser decode and show a frame rather than a black box.
+		const shot = !media
+			? `<span class="gallery-blank">${escapeHtml(it.title)}</span>`
+			: media.video
+				? `<video src="${escapeHtml(media.url)}#t=1" muted playsinline loop preload="metadata" aria-hidden="true"></video>`
+				: `<img src="${escapeHtml(media.url)}" alt="" loading="lazy" decoding="async">`;
+		return `<li><a href="${r(PAGES.get(it.src))}"><span class="gallery-shot">${shot}</span><strong>${escapeHtml(it.title)}</strong><span class="gallery-desc">${escapeHtml(it.desc)}</span></a></li>`;
+	}).join('')}</ul>
+</section>`).join('\n');
+	return head({ title: 'Gallery · Folio', description: 'Every Folio tutorial by genre, with a screenshot of what it builds.', outRel, bodyClass: 'docs gallery-page' })
+		+ docsHeader(outRel)
+		+ `<div class="shell">
+${railHtml(nav, outRel, GALLERY_SRC)}
+<main id="main" class="page">
+<article class="prose wide">
+<h1>Gallery</h1>
+<p>What each tutorial builds, by genre. Every one starts from a recipe in <code>rcss/recipes/</code> that you can copy into your own <code>UI/</code>.</p>
+${body}
+</article>
+</main>
+</div>
+${footerHtml(outRel, null)}
+<div class="scrim" hidden></div>
+</body>
+</html>
+`;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -716,6 +849,7 @@ function build()
 		write(outRel, docPage({ src, outRel, md, nav, flat, extraClass: src === 'docs/README.md' ? 'docs-home' : '' }));
 		indexPage(md, outRel, pageTitle(src));
 	}
+	write(GALLERY_OUT, galleryPage(nav));
 
 
 	for (const rel of copiedAssets)

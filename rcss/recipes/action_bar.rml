@@ -1,0 +1,233 @@
+<rml>
+<head>
+	<title>Action bar</title>
+	<meta name="folio-interactive" content="false"/>
+	<link type="text/template" href="/folio/lib/lib.rml"/>
+	<link type="text/rcss" href="/folio/recipes/art/action_bar.rcss"/>
+	<style>
+		/*
+		 * An ability bar for an MMO or action RPG: a row of slots along the bottom of the screen, each
+		 * with its icon, the key it is bound to, a cooldown that sweeps clockwise from twelve with the
+		 * seconds left, and charges. An ability the player cannot afford goes dark blue; one out of
+		 * range turns red with a dashed outline, so the two differ in greyscale too. When a cooldown
+		 * ends the slot flashes and a ring bursts off it.
+		 *
+		 * The "action_bar" model this expects:
+		 *
+		 *   Slots  array  one row per slot, left to right:
+		 *     Name         string  the ability, read aloud
+		 *     Icon         string  a sprite name
+		 *     School       string  "physical", "fire", "frost", "holy" or "nature": the slot's colour
+		 *     Key          struct  an FFolioGlyph from Folio::ResolveGlyph: Kind, Cap, Shape, Sprite, Image
+		 *     bBound       bool    a key is bound; false hides the keycap
+		 *     bCooling     bool    the cooldown is running: draws the sweep
+		 *     Progress     float   how much of the cooldown has passed, 0 to 1
+		 *     Remaining    string  what the sweep says: "12", "1.4", "2m". Empty shows nothing
+		 *     Charges      int     uses ready now
+		 *     MaxCharges   int     above 1 shows the count; with charges left the sweep is faint
+		 *     bNoResource  bool    not enough mana, rage or energy
+		 *     bOutOfRange  bool    the target is too far
+		 *     bPressed     bool    the key is held: the slot presses in
+		 *     Ready        int     0 at first, then 1 and 2 in turn each time a cooldown ends: the flash
+		 *
+		 * The game owns every rule: what a cooldown is, when a charge comes back, how the seconds are
+		 * written. docs/tutorials/action_bar.md fills the model.
+		 */
+		body {
+			position: relative;
+			width: 100%;
+			height: 100%;
+			background-color: transparent;
+			pointer-events: none;
+			focus: none;
+		}
+
+		/* Bottom centre, above the 5% safe area. */
+		.action-bar {
+			position: absolute;
+			left: 0;
+			right: 0;
+			bottom: 64dp;
+			height: 100dp;
+			display: flex;
+			flex-direction: row;
+			justify-content: center;
+			align-items: flex-end;
+		}
+
+		.action-bar-plate {
+			display: flex;
+			flex-direction: row;
+			gap: 8dp;
+			padding: 8dp 10dp 0.9rem 10dp;
+			border-radius: 10dp;
+			background-color: #0b0b10b0;
+			border: 1dp #ffffff14;
+		}
+
+		/* A slot and the keycap that hangs off its bottom edge. */
+		.action-bar-cell {
+			position: relative;
+			width: 60dp;
+			height: 60dp;
+		}
+
+		.action-bar-slot {
+			position: absolute;
+			left: 0;
+			top: 0;
+			width: 60dp;
+			height: 60dp;
+			box-sizing: border-box;
+			border: 2dp #000000;
+			border-radius: 8dp;
+			transform: scale(1);
+			transition: transform 0.08s cubic-out;
+		}
+		.action-bar-slot.action-bar-pressed { transform: scale(0.9); }
+
+		/* The school's colour lit from the top, so a bar reads as a row of different things before the
+		   icons are read. */
+		.action-bar-slot         { decorator: vertical-gradient(#6c7282 #23252c); }
+		.action-bar-slot.action-bar-fire     { decorator: vertical-gradient(#d0582a #3a140a); }
+		.action-bar-slot.action-bar-frost    { decorator: vertical-gradient(#3f93cf #0c2236); }
+		.action-bar-slot.action-bar-holy     { decorator: vertical-gradient(#d6ad44 #3a2a08); }
+		.action-bar-slot.action-bar-nature   { decorator: vertical-gradient(#4aa356 #0e2a12); }
+
+		.action-bar-icon {
+			position: absolute;
+			left: 8dp;
+			top: 8dp;
+			width: 40dp;
+			height: 40dp;
+			image-color: #ffffff;
+		}
+
+		/* Value drops as well as hue, so out of resource still reads with colour off. */
+		.action-bar-slot.action-bar-starved .action-bar-icon { image-color: #4b63a8; }
+		.action-bar-slot.action-bar-starved          { border-color: #1a2a5a; }
+		.action-bar-slot.action-bar-far .action-bar-icon     { image-color: #ff6a5a; }
+
+		.action-bar-fill {
+			position: absolute;
+			left: 0;
+			top: 0;
+			right: 0;
+			bottom: 0;
+			border-radius: 6dp;
+		}
+
+		.action-bar-starve { background-color: #08102ca0; }
+
+		.action-bar-range { decorator: dashed-border(#ff5a4a 2dp 6dp 4dp); }
+
+		.action-bar-time {
+			position: absolute;
+			left: 0;
+			right: 0;
+			top: 0;
+			line-height: 56dp;
+			text-align: center;
+			font-size: 1.1rem;
+			font-weight: 800;
+			color: #ffffff;
+			font-effect: outline(2dp #000000);
+		}
+
+		.action-bar-charges {
+			position: absolute;
+			right: 4dp;
+			top: 1dp;
+			font-size: 0.75rem;
+			font-weight: 800;
+			color: #ffffff;
+			font-effect: outline(1.5dp #000000);
+		}
+		.action-bar-charges.action-bar-empty { color: #ff8a80; }
+
+		/* The keycap from the input prompts, centred on the slot's bottom edge. */
+		.action-bar-key {
+			position: absolute;
+			left: -20dp;
+			right: -20dp;
+			top: 46dp;
+			text-align: center;
+		}
+		.action-bar-key .pg { font-size: 0.6rem; }
+		.action-bar-key img { width: 24dp; height: 24dp; }
+		.pg-mouse .action-bar-cap { display: none; }
+
+		/* The ready flash: a white wash and a ring that grows off the slot. The base styles are the last
+		   keyframe, because a finished animation falls back to them. */
+		.action-bar-flash { background-color: #ffffff; opacity: 0; }
+		.action-bar-burst {
+			border: 3dp #fff4cc;
+			border-radius: 10dp;
+			opacity: 0;
+			transform: scale(1.35);
+		}
+
+		/* Two classes whose animations differ by a millisecond, so each change of Ready restarts it. */
+		.action-bar-ready-a .action-bar-flash { animation: 0.45s cubic-out slot-flash; }
+		.action-bar-ready-b .action-bar-flash { animation: 0.451s cubic-out slot-flash; }
+		.action-bar-ready-a .action-bar-burst { animation: 0.5s cubic-out slot-burst; }
+		.action-bar-ready-b .action-bar-burst { animation: 0.501s cubic-out slot-burst; }
+
+		@keyframes slot-flash {
+			0%   { opacity: 0; }
+			15%  { opacity: 0.7; }
+			100% { opacity: 0; }
+		}
+
+		@keyframes slot-burst {
+			0%   { opacity: 1; transform: scale(1); }
+			100% { opacity: 0; transform: scale(1.35); }
+		}
+
+		/* The theme's `animation: none` loses to the class rules above, so the bar answers the setting
+		   itself: the flash stays, as a fade, and nothing grows or presses in. */
+		@media (theme: reduced-motion)
+		{
+			.action-bar-slot { transition: none; }
+			.action-bar-ready-a .action-bar-burst, .action-bar-ready-b .action-bar-burst { animation: none; }
+		}
+	</style>
+</head>
+
+<body data-model="action_bar">
+	<div class="action-bar">
+		<div class="action-bar-plate">
+			<div class="action-bar-cell" data-for="s : Slots">
+				<div class="action-bar-slot"
+					data-attr-folio-label="s.Name"
+					data-class-action-bar-fire="s.School == 'fire'"
+					data-class-action-bar-frost="s.School == 'frost'"
+					data-class-action-bar-holy="s.School == 'holy'"
+					data-class-action-bar-nature="s.School == 'nature'"
+					data-class-action-bar-starved="s.bNoResource"
+					data-class-action-bar-far="s.bOutOfRange"
+					data-class-action-bar-pressed="s.bPressed"
+					data-class-action-bar-ready-a="s.Ready == 1"
+					data-class-action-bar-ready-b="s.Ready == 2">
+					<img class="action-bar-icon" data-attr-sprite="s.Icon"/>
+					<div class="action-bar-fill action-bar-starve" data-if="s.bNoResource"></div>
+					<div class="action-bar-fill" data-if="s.bCooling"
+						data-style-decorator="'conic-gradient(from 0deg at 50% 50%, #00000000 0deg, #00000000 ' + (s.Progress * 360) + 'deg, #ffffff60 ' + (s.Progress * 360) + 'deg, '
+							+ (s.Charges &gt; 0 ? '#00000060 ' : '#000000c0 ') + (s.Progress * 360 + 2) + 'deg, '
+							+ (s.Charges &gt; 0 ? '#00000060' : '#000000c0') + ' 360deg)'"></div>
+					<div class="action-bar-time" data-noloc data-if="s.bCooling &amp;&amp; s.Remaining != ''">{{ s.Remaining }}</div>
+					<div class="action-bar-charges" data-noloc data-if="s.MaxCharges &gt; 1" data-class-action-bar-empty="s.Charges == 0">{{ s.Charges }}</div>
+					<div class="action-bar-fill action-bar-range" data-if="s.bOutOfRange"></div>
+					<div class="action-bar-fill action-bar-flash"></div>
+					<div class="action-bar-fill action-bar-burst"></div>
+				</div>
+				<div class="action-bar-key" data-if="s.bBound">
+					<span data-if="s.Key.Kind == 'drawn'" data-attr-class="'pg pg-' + s.Key.Shape"><span class="action-bar-cap" data-noloc>{{ s.Key.Cap }}</span><span class="body"/><span class="lmb"/><span class="rmb"/><span class="seam"/><span class="rail"/><span class="wheel"/><span class="side"/><span class="side two"/></span>
+					<span class="pg pg-sprite" data-if="s.Key.Kind == 'sprite'"><img data-attr-sprite="s.Key.Sprite"/></span>
+					<span class="pg pg-image" data-if="s.Key.Kind == 'image'"><img data-attr-src="s.Key.Image"/></span>
+				</div>
+			</div>
+		</div>
+	</div>
+</body>
+</rml>

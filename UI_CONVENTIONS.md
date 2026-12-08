@@ -18,15 +18,15 @@ This is the complete set. **A property not on this list does not exist.**
 
 **Flexbox**: fully supported, and the primary layout tool `flex` `flex-basis` `flex-direction` `flex-flow` `flex-grow` `flex-shrink` `flex-wrap` · `align-content` `align-items` `align-self` · `justify-content` · `gap` `row-gap` `column-gap`
 
-**Grid** `grid-template-columns` `grid-template-rows` `grid-auto-columns` `grid-auto-rows` `grid-auto-flow` · `grid-column` `grid-row` · `justify-items` `justify-self`, and the flexbox `gap` and `align-items`/`align-self`. See [docs/layout.md](docs/layout.md) for the subset
+**Grid** `grid-template-columns` `grid-template-rows` `grid-template-areas` `grid-template` `grid` `grid-auto-columns` `grid-auto-rows` `grid-auto-flow` · `grid-column-start` `grid-column-end` `grid-row-start` `grid-row-end` `grid-column` `grid-row` `grid-area` · `justify-items` `justify-self`, and the flexbox `gap` and `align-items`/`align-self`. See [docs/layout.md](docs/layout.md) for the subset
 
 **Values** `calc()` anywhere a length or percentage goes · `--custom-properties` and `var(--name, fallback)`, inherited and resolved per element
 
 **Colour & surface** `color` · `background-color` · `background` (colour only) · `opacity` · `border-width` (+ per-edge) · `border-color` (+ per-edge) · `border` and `border-top`/`-right`/`-bottom`/`-left` (width + colour only) · `border-radius` (+ per-corner, percentages, `/` for elliptical corners) · `box-shadow` · `image-color` · `decorator` · `mask-image` · `filter` · `backdrop-filter`
 
-**Text & fonts** `font` `font-family` `font-size` `font-style` `font-weight` `font-kerning` · `font-effect` · `text-align` `text-decoration` `text-transform` `text-overflow` · `letter-spacing` `line-height` · `white-space` `word-break`
+**Text & fonts** `font` `font-family` `font-size` `font-style` `font-weight` `font-kerning` · `font-effect` · `text-align` `text-decoration` `text-transform` `text-overflow` · `letter-spacing` `line-height` · `white-space` `word-break` · `direction` (auto, ltr, rtl) · `text-rendering` (auto, geometricPrecision)
 
-**Animation** `transition` · `animation` · `transform` `transform-origin` · `perspective` `perspective-origin`
+**Animation** `transition` · `animation` · `animation-stagger` · `exit-animation` · `transform` `transform-origin` · `perspective` `perspective-origin`
 
 **Interaction** `nav` `nav-up` `nav-right` `nav-down` `nav-left` · `tab-index` · `focus` · `pointer-events` · `cursor` · `caret-color` · `drag` · `visibility`
 
@@ -51,7 +51,7 @@ RmlUi has no user-agent stylesheet, so every element starts from these. Folio's 
 | `box-sizing` | `content-box` | Padding and border add to `width`. Most components want `border-box` |
 | `tab-index` | `none` | Nothing is focusable until you say so |
 | `nav-*` | `none` | Directional input does nothing at all until you say so. See §8 |
-| `text-align` | `left` (inherited) | |
+| `text-align` | `start` (inherited) | Left in left-to-right text, right in right-to-left |
 | `focus` | `auto` (inherited) | |
 
 `width` on the document `body` also needs setting explicitly: a document is laid out shrink-to-fit against the context regardless of `display`. `folio.rcss` sets `width: 100%`; add `height: 100%` yourself if you want a full-viewport background.
@@ -62,7 +62,7 @@ RmlUi has no user-agent stylesheet, so every element starts from these. Folio's 
 
 | Instead of | Use |
 |---|---|
-| `grid-template-areas`, `grid-area`, `grid-template`, the `grid-*-start`/`-end` longhands, `inline-grid` | `grid-column` and `grid-row` |
+| `inline-grid` | `display: grid` |
 | `background-image`, `background-size`, `background-position`, `background-repeat` | `decorator: image(...)` |
 | `border-style` | `border` gives width and colour and is always solid; `decorator: dashed-border(...)` or `dotted-border(...)` for the other two |
 | `text-shadow` | `font-effect: shadow(...)` |
@@ -77,7 +77,7 @@ RmlUi has no user-agent stylesheet, so every element starts from these. Folio's 
 
 **Value-level restrictions that are easy to miss:**
 
-- `text-align: justify` parses and then does nothing: the line falls back to left-aligned
+- `text-align: justify` parses and then lays out as `start`
 - `line-height` has no `normal`: always give a number, length or percentage
 - `font-family` accepts **one** family only, no fallback stack. A family name is one Folio registered, not a filename: the faces shipped with the plugin, anything the game drops in `UI/fonts/`, or a variable face registered under its own name with axes pinned
 - `font-weight` has no relative weights (`bolder`, `lighter`); use `normal`, `bold`, or 1–1000. On a variable face any value in that range is real: it drives the `wght` axis directly rather than snapping to the nearest cut. Values are quantised in steps of 50, so `375` and `425` are distinct instances and `375` and `380` are not
@@ -115,6 +115,8 @@ Flexbox is the primary tool. Absolute positioning is for anchoring a region, not
 
 **An `overflow: auto` container needs its scrollbar sized, or it destroys its own layout.** RmlUi ships no scrollbar styling, and an auto width on a scrollbar resolves to the container's full content width. Once its content overflows, the scrollbar takes everything and every child collapses to its own padding and border, with text inside anything `overflow: hidden` disappearing. `folio.rcss` sets the geometry so this cannot happen. Do not override `scrollbarvertical`'s width with `auto`.
 
+**`overflow: hidden` does not clip absolutely positioned or transformed children.** RmlUi clips only when the element's in-flow content overflows, so a positioned child or a path drawn past the box still shows. Add `clip: always` beside `overflow: hidden`.
+
 Use `dp` rather than `px` for anything that should scale with UI scale settings. Reserve `px` for hairlines and values that must not scale.
 
 The complete unit set: `px` `dp` `%` `em` `rem` `vw` `vh` `in` `cm` `mm` `pt` `pc`, `deg` and `rad` for angles, `x` for resolution, and unitless numbers. No `ch`, `ex`, `fr`, `vmin` or `vmax`. A number written without a unit where a length is expected is a parse warning, not an implied `px`: the one exception is `line-height`, which is unitless by design.
@@ -129,7 +131,7 @@ The complete unit set: `px` `dp` `%` `em` `rem` `vw` `vh` `in` `cm` `mm` `pt` `p
 
 To grow or shrink something, animate `transform: scaleX()` on an element with a fixed box. To slide something, animate `transform: translate()`, not `left`.
 
-`transition` fires only when a class or pseudo-class changes. For continuous or self-driving motion, use `@keyframes` with `animation`.
+`transition` fires only when a class or pseudo-class changes, unless its timing is `spring()`. For continuous or self-driving motion, use `@keyframes` with `animation`.
 
 3D transforms work: `perspective` (the property on an ancestor, with `perspective-origin`, or `perspective()` first in a `transform`) with `rotateX`, `rotateY` and `translateZ`, alongside the 2D `translate`, `scale`, `rotate` and `skew`. A tilted element is projected point by point and subdivided where its depth varies, so images, gradients and masks stay straight. Each costs a little CPU per frame, more the larger and steeper it is; keep it well short of edge-on.
 
@@ -144,6 +146,35 @@ To grow or shrink something, animate `transform: scaleX()` on an element with a 
 **A percentage inside an animated `transform` is resolved once, when the animation starts.** On a document's initial style that is before the first layout, so `translateY(100%)` resolves against a zero box, both keys collapse to `translateY(0px)`, and the animation runs forever without moving. Nothing is logged. Write the distance in `dp`. `transition` is unaffected.
 
 `transition: all 0.12s` is legal but transitions every animatable property including layout ones. Name the properties.
+
+**`spring(stiffness, damping[, mass])` is a timing function whose duration is how long the spring takes to settle.** `transition: transform spring(170, 12);` needs no duration, and one written rescales the motion to fit. A spring keeps its speed when its target changes mid-flight, and a spring transition follows values from `data-style-*` and `SetProperty` as well as class changes. In `animation` it is an easing over each keyframe step.
+
+**`animation-stagger: <step> [<cap>]`** delays an element's animation and transitions by `step` times its index among the siblings starting in the same update, never more than `cap`. Siblings without it, or hidden, are skipped. A waiting element shows its first keyframe.
+
+**`exit-animation`** takes the `animation` syntax and plays when the element gets `display: none` (class, `data-if`, code), drops off the end of a `data-for` list, is removed by `Element::RemoveChildAfterExit`, or its document hides or closes. The element keeps its layout box and takes no clicks until the exit ends. Showing it again cancels the exit. Siblings leaving together stagger last to first. See [animation](docs/animation.md#animating-something-out).
+
+### State machines
+
+A state machine names an element's states and what moves it between them. It animates nothing itself: entering a state sets `folio-state="<state>"` and the state's `class:` on the element, and the stylesheet animates that with `transition` and `@keyframes`. See [docs/state_machines.md](docs/state_machines.md).
+
+| Attribute | Does |
+|---|---|
+| `folio-machine="machines/door.fsm"` | Runs the machine in that file on this element, joined to the document's path like a `<link href>` |
+| `folio-machine="door"` | Runs `<machine name="door">` from this document. An empty value runs the `<machine>` inside the element |
+| `folio-input-<name>="value"` | Sets an input. Bind it with `data-attr-folio-input-<name>="expression"` |
+| `folio-fire="open"` | Fires a trigger on click, on the nearest machine up the tree, or `folio-fire="#door open"` |
+| `folio-fire-mouseover`, `-mouseout`, `-focus`, `-blur` | Fires a trigger on that event of this element |
+| `folio-set="locked=true"` | Sets inputs on click. `locked=toggle` flips a bool |
+| `folio-state` | Set by the machine, never by you. Select on it: `.door[folio-state=open]` |
+
+```css
+.door { transition: transform 0.3s cubic-out; }
+.door[folio-state=open] { transform: translateX(200dp); }
+```
+
+**`on end` waits for the element's own animations and transitions,** measured from the styles the state applies, not from `transitionend`. Put the animation on the machine's element, or name a selector: `on end .lid -> open;`.
+
+**Inside an inline `<machine>`, write `&lt;` for `<` and `and` for `&&`.** It is markup, so the XML rules apply.
 
 ---
 
@@ -255,15 +286,17 @@ Folio replaces RmlUi's font engine outright. Glyphs are **MTSDF**: three channel
 
 **Type scales freely.** Glyphs are generated once per face into a size-independent atlas, so a `font-size` of 13dp and one of 96dp cost the same atlas and both stay sharp, as does the same text under `transform: scale`, at 4K, or at any DPI.
 
-Distance-field text has no hinting and no stem snapping, so at 12–14dp on a 1080p display stems are slightly uneven compared with a hinted rasteriser. Check small body text on the target display before committing to it.
+**Small text is hinted.** At 18 physical pixels or less (`folio.Font.HintBelow`, `uipreview --hint-below`) glyphs come from FreeType's hinted bitmaps, drawn pixel for pixel. Text drawn any other way uses distance fields at every size. That covers text under a `transform`, text with an outline, glow, blur or `fill-image`, text in a projected world document, and text with `text-rendering: geometricPrecision`. A plain `shadow` is still hinted.
 
-**Advances are unhinted and scaled linearly from design units**, so text wraps in slightly different places than a hinted rasteriser would, and line breaks do not survive a change of dp ratio: an advance is a whole number of pixels at each size, so doubling the ratio halves the relative rounding error and words move. Never size a container to fit its content exactly at one ratio.
+**Advances are unhinted, scaled linearly from design units, and add up in fractional pixels**, so hinted and field text measure the same and a paragraph breaks into the same lines at dp ratio 1 and 2. At a fractional ratio `font-size` rounds to a whole pixel and a break can still move. Never size a container to fit its content exactly at one ratio.
+
+**Right-to-left and mixed text** follow the Unicode bidirectional algorithm. Set `dir="rtl"`, `dir="auto"` or `direction: rtl` on the paragraph. `text-align` defaults to `start`. An inline element with its own `dir` is isolated from the text around it, so wrap a value of unknown direction (a player name) in `<span dir="auto">`. Text inputs and textareas follow the same rules, with the arrow keys moving the way they point. See [text and fonts](docs/text_and_fonts.md#right-to-left-and-mixed-text).
 
 **Size type in `rem`, and put the one absolute size on `body`.** `rem` resolves against the document's own font size, which is what the accessibility text scale writes, so type in `rem` follows that setting and type in `dp` does not. The shipped theme is written that way, with a single `body { font-size: 20dp }` above it. See §15.
 
 ### Variable fonts
 
-`font-weight: 1..1000` drives the `wght` axis directly, quantised in steps of 50. `opsz`, where a face has it, is driven automatically from the requested size. Other axes, `wdth` and anything custom, are pinned at registration in C++ and reached by family name:
+`font-weight: 1..1000` drives the `wght` axis directly, quantised in steps of 50. `opsz`, where a face has it, is driven automatically from the size in dp. Other axes, `wdth` and anything custom, are pinned at registration in C++ and reached by family name:
 
 ```cpp
 // On the font engine, which the module owns. Style and the pinned axes are both explicit, because a
@@ -360,7 +393,7 @@ Navigation is RmlUi's built-in spatial navigation. **Do not implement custom foc
 - **Both ends must agree.** Navigation is resolved entirely from the source element, so `a { nav-down: #b }` does not give you `b { nav-up: #a }`. Explicit overrides come in pairs
 - `tab-index: auto` makes an element focusable, and nothing else does. It is a flag, not an order: Tab walks document order
 - `focus: none` makes an element and its whole subtree unfocusable, and it inherits. It also suppresses `click`, because the click is dispatched to the nearest *focusable* ancestor rather than to what was under the cursor, so a `focus: none` element forwards its clicks to whatever contains it. `mousedown`, `mouseup`, `mouseover` and `:hover` still fire on it. `pointer-events: none` is what takes it out of hit testing entirely. Disabled controls want all three: a class for the look, `focus: none` to leave navigation, `pointer-events: none` to stop responding
-- Enter, numpad Enter and Space on a focused element with `tab-index: auto` synthesise a click, so keyboard and gamepad activation need no separate keydown path
+- Enter, numpad Enter, Space and the gamepad confirm button press a focused element with `tab-index: auto` like a mouse button: `mousedown` on the way down, `mouseup` then `click` on the way up. Keyboard and gamepad activation need no separate keydown path, and a hold works without a mouse
 - The spatial search starts from the focused element's **nearest scroll container**, and any element whose `overflow` is not `visible` on either axis is a scroll container. An incidental `overflow: hidden` on a layout wrapper confines focus, and reads as a navigation bug. If focus refuses to leave a region, look for `overflow` first
 - **A modal is only half-trapped by that rule.** `overflow: hidden` keeps navigation inside the dialog once focus is already there, but nothing puts it there. A fresh document has nothing focused, and the first direction press runs the *document's* `nav`, which takes the first tabbable element in document order: the content behind the dialog. Make the background inert (`focus: none`, which inherits down the whole subtree, plus `pointer-events: none`) for as long as the dialog is up. Without it a scripted `down,right,up,left` walks the buttons behind the dialog and never reaches it
 
@@ -676,7 +709,7 @@ Load them in that order. A game's rules land last and win by being later.
 
 `high-contrast` ships in the default theme. It widens the focus ring as well as brightening it, and stops disabled controls relying on opacity alone. A screen that writes its own colours has to restate them under the same query: a theme cannot reach a rule inside a document's `<style>`.
 
-`reduced-motion` ships in `/folio/folio.rcss`, the user-agent stylesheet, so it reaches a game's own rules and elements the theme has never heard of. It is one rule, `* { transition: none; animation: none; }`, and it stops everything a stylesheet moves and nothing that a shader, a video or your own per-frame code moves.
+`reduced-motion` ships in `/folio/folio.rcss`, the user-agent stylesheet, as `* { transition: none; animation: none; exit-animation: none; }`. Folio's RmlUi also checks the theme itself before starting any transition, animation or exit, because that rule loses to any more specific selector. It stops what a stylesheet moves, and not what a shader, a video or your own per-frame code moves.
 
 ---
 

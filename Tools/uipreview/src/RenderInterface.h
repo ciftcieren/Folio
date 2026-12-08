@@ -3,6 +3,7 @@
 #include "FilterProgram.h"
 #include "MsdfProgram.h"
 
+#include "FolioCore/FolioEdgeSkirt.h"
 #include "FolioCore/FolioShaderEffects.h"
 #include "FolioCore/MsdfTextureSink.h"
 
@@ -66,11 +67,16 @@ public:
 	void RenderGeometry(Rml::CompiledGeometryHandle geometry, Rml::Vector2f translation, Rml::TextureHandle texture) override;
 	void ReleaseGeometry(Rml::CompiledGeometryHandle geometry) override;
 
+	/** Recorded on the way past, so a background drawn under it can keep its skirt a pixel wide. */
+	void SetTransform(const Rml::Matrix4f* transform) override;
+
 	// Folio::IMsdfTextureSink
 	Folio::FMsdfHandle CreateAtlasPage(Folio::FMsdfPoint size, const Folio::FMsdfAtlasParams& params) override;
 	void UploadAtlasRegion(Folio::FMsdfHandle page, Folio::FMsdfRect region, const unsigned char* rgba, int stride) override;
 	Folio::FMsdfHandle CreateEffectAlias(Folio::FMsdfHandle page, const Folio::FMsdfEffectParams& effect) override;
 	void ReleaseAtlasHandle(Folio::FMsdfHandle handle) override;
+	Folio::FMsdfHandle CreateCoveragePage(Folio::FMsdfPoint size) override;
+	void UploadCoverageRegion(Folio::FMsdfHandle page, Folio::FMsdfRect region, const unsigned char* coverage, int stride) override;
 
 	/** Registers a baked sheet as a field page if it has a sidecar. Empty if it is ordinary art. */
 	Rml::TextureHandle LoadFieldAtlas(const Rml::String& source, const std::vector<unsigned char>& pixels,
@@ -102,7 +108,8 @@ private:
 	    the effect, so a font effect costs one extra mesh rather than a second atlas. */
 	struct MsdfBinding {
 		unsigned int texture = 0;
-		Rml::Vector2f unit_range;
+		Folio::FMsdfAtlasParams params;
+		Folio::FMsdfPoint size;
 		Folio::FMsdfEffectParams effect;
 	};
 
@@ -115,6 +122,12 @@ private:
 		std::vector<Rml::Vertex> vertices;
 		std::vector<int> indices;
 		MsdfGeometry msdf;
+		/** A background's or border's antialiasing skirt, widened under a transform. */
+		std::vector<Folio::EdgeSkirt::FVertex> skirt;
+		/** The last widening, kept while the transform and position it was placed for hold still. */
+		Rml::CompiledGeometryHandle widened = 0;
+		Rml::Matrix4f widened_matrix;
+		Rml::Vector2f widened_translation;
 	};
 
 	Diagnostics& diagnostics;
@@ -138,6 +151,9 @@ private:
 	/** The cached texture for these bytes, decoding them only when they differ from what is cached. */
 	Rml::TextureHandle LoadCachedImage(const std::string& source, std::vector<unsigned char> encoded, Rml::Vector2i& out_size);
 	void NoteImageDrawn(const std::string& source, Rml::CompiledGeometryHandle geometry);
+
+	/** Draws an untextured geometry with its skirt moved out to a screen pixel under the current transform. */
+	void RenderWidenedSkirt(ShadowGeometry& shadow, Rml::Vector2f translation);
 
 	/** Placeholder texture handle to the name it stands in for. */
 	std::map<Rml::TextureHandle, std::string> placeholder_names;
@@ -186,6 +202,9 @@ private:
 
 	void RenderCustomFilter(void* user_data, unsigned int source_texture, int width, int height) override;
 
+	/** A colour channel as a layer holds it: decoded under the Slate colour pipeline, as written otherwise. */
+	float LayerColour(float encoded) const;
+
 	/** Fill patterns by path, loaded once. Textured text names a file rather than a sprite: a font
 	    effect is built while the stylesheet parses and has no way to reach a spritesheet. */
 	std::map<std::string, unsigned int> fill_textures;
@@ -208,6 +227,10 @@ private:
 
 	Rml::Rectanglei scissor = Rml::Rectanglei::MakeInvalid();
 	Rml::Vector2i viewport;
+
+	Rml::Matrix4f transform_matrix;
+	bool distorting_transform = false;
+	std::vector<Rml::Vertex> skirt_scratch;
 
 	MsdfProgram msdf_program;
 	bool msdf_program_ready = false;

@@ -1,5 +1,7 @@
 #include "FolioDocumentHost.h"
 
+#include "FolioAccessibilityLibrary.h"
+
 #include "FolioDataModel.h"
 #include "FolioDocumentPath.h"
 #include "FolioInsights.h"
@@ -35,7 +37,25 @@ namespace
 	TSet<FName> ActiveThemes;
 }
 
-FFolioDocumentHost::FFolioDocumentHost() = default;
+FFolioDocumentHost::FFolioDocumentHost()
+{
+	// A machine poked from code, or one waiting out a timer, has to bring an idle document back.
+	Machines.OnWake = [this]() { MarkDirty(TEXT("state machine")); };
+
+	Machines.OnStateChanged = [this](const std::string& Machine, const std::string& From, const std::string& To)
+	{
+		if (OnMachineStateChanged)
+		{
+			OnMachineStateChanged(UTF8_TO_TCHAR(Machine.c_str()), UTF8_TO_TCHAR(From.c_str()), UTF8_TO_TCHAR(To.c_str()));
+		}
+	};
+
+	// Only states that ask with `announce:` reach here, so a state change is never read out unasked.
+	Machines.OnAnnounce = [](const std::string& Text, bool)
+	{
+		UFolioAccessibilityLibrary::Announce(UTF8_TO_TCHAR(Text.c_str()));
+	};
+}
 
 FFolioDocumentHost::~FFolioDocumentHost()
 {
@@ -83,6 +103,12 @@ bool FFolioDocumentHost::Create(const TCHAR* Label, const FIntPoint InSize)
 void FFolioDocumentHost::SetTheme(const FName Theme, const bool bActive)
 {
 	FOLIO_RML_SCOPE();
+
+	// A settings screen applies every option on every change, and each theme switch restyles and redraws every open document.
+	if (IsThemeActive(Theme) == bActive)
+	{
+		return;
+	}
 
 	if (bActive)
 	{
@@ -204,6 +230,7 @@ void FFolioDocumentHost::Destroy()
 		// Safe with RmlUi already down: the document is observed, so this drops a null rather than
 		// unregistering from a freed element.
 		Behaviours.Detach();
+		Machines.Detach();
 
 		InputModel.Release();
 		ObjectModels.Empty();
@@ -218,6 +245,7 @@ void FFolioDocumentHost::Destroy()
 	}
 
 	Behaviours.Detach();
+	Machines.Detach();
 
 	// Closing a document is deferred until the next Update, so the context has to outlive the close.
 	// Removing the context destroys everything in it outright, which is what we want.
@@ -283,8 +311,10 @@ void FFolioDocumentHost::LoadDocument(const FString& RelativePath)
 		}
 
 		Behaviours.Detach();
-		Document->Close();
-		// Close is deferred to the next update; without this the old document is still alive when the
+		Machines.Detach();
+		// Unloaded rather than closed: a replaced document goes at once, without playing its exit-animations.
+		Context->UnloadDocument(Document);
+		// Unloading is deferred to the next update; without this the old document is still alive when the
 		// new one loads and both would render.
 		Context->Update();
 		Document = nullptr;
@@ -336,6 +366,7 @@ void FFolioDocumentHost::LoadDocument(const FString& RelativePath)
 	Document->Show();
 	InputModel.SetDocument(Document);
 	Behaviours.Attach(Document);
+	Machines.Attach(Document);
 
 	if (OnDocumentLoaded)
 	{
@@ -375,6 +406,67 @@ void FFolioDocumentHost::ReloadDocument()
 	Context->Update();
 	Folio::Reload::RestoreDocumentState(Document, State);
 	Context->Update();
+}
+
+bool FFolioDocumentHost::SetMachineInput(const FString& Machine, const FString& Input, const FString& Value)
+{
+	FOLIO_RML_SCOPE();
+
+	return Machines.SetInput(Folio::ToRmlString(Machine), Folio::ToRmlString(Input), Folio::ToRmlString(Value));
+}
+
+bool FFolioDocumentHost::FireMachineTrigger(const FString& Machine, const FString& Trigger)
+{
+	FOLIO_RML_SCOPE();
+
+	return Machines.Fire(Folio::ToRmlString(Machine), Folio::ToRmlString(Trigger));
+}
+
+FString FFolioDocumentHost::GetMachineState(const FString& Machine) const
+{
+	return UTF8_TO_TCHAR(Machines.GetState(Folio::ToRmlString(Machine)).c_str());
+}
+
+void FFolioDocumentHost::HideDocument()
+{
+	TRACE_CPUPROFILER_EVENT_SCOPE(FolioDocumentHost::HideDocument);
+
+	FOLIO_RML_SCOPE();
+
+	if (!Document)
+	{
+		return;
+	}
+
+	Document->Hide();
+	bHidingDocument = true;
+	MarkDirty(TEXT("document hidden"));
+}
+
+void FFolioDocumentHost::ShowDocument()
+{
+	TRACE_CPUPROFILER_EVENT_SCOPE(FolioDocumentHost::ShowDocument);
+
+	FOLIO_RML_SCOPE();
+
+	if (!Document)
+	{
+		return;
+	}
+
+	bHidingDocument = false;
+	Document->Show(Rml::ModalFlag::None, Rml::FocusFlag::None);
+	MarkDirty(TEXT("document shown"));
+}
+
+void FFolioDocumentHost::ReloadMachines()
+{
+	TRACE_CPUPROFILER_EVENT_SCOPE(Folio_ReloadMachines);
+
+	FOLIO_RML_SCOPE();
+
+	Machines.Reload();
+	MarkDirty(TEXT("state machines reloaded"));
 }
 
 void FFolioDocumentHost::ReloadStyleSheets()
@@ -539,15 +631,17 @@ bool FFolioDocumentHost::IsTakingText() const
 void FFolioDocumentHost::MarkDirty(const TCHAR* Reason)
 {
 	// First reason of the frame wins, since it is the one that actually caused the update.
-	if (!bDirty)
+	if (!IsDirty())
 	{
 		DirtyReason = Reason;
 	}
 
-	bDirty = true;
 	bPointerInputOnly = false;
+	DirtySerial.fetch_add(1);
 
-	if (OnDirty)
+	// Owners invalidate Slate here, which only the game thread may do. A worker update that changed
+	// anything is reported to the owner by TakeRequestedUpdate instead.
+	if (OnDirty && IsInGameThread())
 	{
 		OnDirty();
 	}
@@ -555,13 +649,53 @@ void FFolioDocumentHost::MarkDirty(const TCHAR* Reason)
 
 void FFolioDocumentHost::MarkPointerInput(const TCHAR* Reason)
 {
-	if (!bDirty)
+	// A pointer move by itself does not invalidate Slate: the owner repaints only when the update it causes
+	// changed what the context draws (LastUpdateChangedVisuals).
+	if (!IsDirty())
 	{
 		DirtyReason = Reason;
 		bPointerInputOnly = true;
 	}
 
-	bDirty = true;
+	DirtySerial.fetch_add(1);
+}
+
+void FFolioDocumentHost::RequestUpdate(const float DeltaSeconds, const float DpRatio, const float RenderScale)
+{
+	FOLIO_RML_SCOPE();
+
+	bUpdateRequested = true;
+	RequestedDelta += DeltaSeconds;
+	RequestedDpRatio = DpRatio;
+	RequestedRenderScale = RenderScale;
+}
+
+void FFolioDocumentHost::RunRequestedUpdate()
+{
+	TRACE_CPUPROFILER_EVENT_SCOPE(Folio_RunRequestedUpdate);
+
+	if (!bUpdateRequested)
+	{
+		return;
+	}
+
+	bUpdateRequested = false;
+	const float Delta = RequestedDelta;
+	RequestedDelta = 0.0f;
+
+	if (Update(Delta, RequestedDpRatio, RequestedRenderScale))
+	{
+		bRequestedUpdateRan = true;
+	}
+}
+
+bool FFolioDocumentHost::TakeRequestedUpdate()
+{
+	FOLIO_RML_SCOPE();
+
+	const bool bRan = bRequestedUpdateRan;
+	bRequestedUpdateRan = false;
+	return bRan;
 }
 
 void FFolioDocumentHost::TickDataModels()
@@ -642,7 +776,7 @@ bool FFolioDocumentHost::Update(const float DeltaSeconds, const float DpRatio, c
 
 	// Nothing on our side changed and RmlUi asked not to be updated yet, so the frame is skipped
 	// entirely. The clock still runs, because what RmlUi asked for is a delay rather than a signal.
-	if (Folio::InvalidationEnabled() && !bDirty && NextUpdateIn > 0.0)
+	if (Folio::InvalidationEnabled() && !IsDirty() && NextUpdateIn > 0.0)
 	{
 		NextUpdateIn -= DeltaSeconds;
 		if (NextUpdateIn > 0.0)
@@ -669,13 +803,28 @@ bool FFolioDocumentHost::Update(const float DeltaSeconds, const float DpRatio, c
 	Rml::MeshUtilities::SetBackgroundAntialiasWidth(
 		RenderScale > KINDA_SMALL_NUMBER ? Widen / RenderScale : Widen);
 
-	const TCHAR* const Reason = bDirty ? DirtyReason : TEXT("RmlUi asked");
-	const bool bPointerUpdate = bDirty && bPointerInputOnly;
+	const TCHAR* const Reason = IsDirty() ? DirtyReason.load() : TEXT("RmlUi asked");
+	const bool bPointerUpdate = IsDirty() && bPointerInputOnly;
 
 	ApplySizeToContentStyle();
 
+	// Taken after this update's own marks above and before the context runs, so only what changes
+	// during the context update, or on another thread meanwhile, carries over to the next frame.
+	const uint32 Seen = DirtySerial.load();
+
+	RenderRevision.fetch_add(1, std::memory_order_acq_rel);
 	Context->Update();
+	Machines.Tick();
 	Behaviours.UpdateScrollState();
+
+	if (bHidingDocument && (!Document || !Document->IsVisible()))
+	{
+		bHidingDocument = false;
+		if (OnDocumentHidden)
+		{
+			OnDocumentHidden();
+		}
+	}
 
 	if (bSizeToContent && Document)
 	{
@@ -689,7 +838,7 @@ bool FFolioDocumentHost::Update(const float DeltaSeconds, const float DpRatio, c
 	// Read after the update, not before: RmlUi resets the request to infinity as Update starts and fills
 	// it in as elements ask, so before the call it says nothing about this frame.
 	NextUpdateIn = Context->GetNextUpdateDelay();
-	bDirty = false;
+	CleanSerial = Seen;
 	bPointerInputOnly = false;
 
 	// Measured from the last update, so a change an event handler made between the two counts.

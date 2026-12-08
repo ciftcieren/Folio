@@ -62,6 +62,11 @@ struct Options {
 	    them and the step between them. A capture over time rather than after it. */
 	std::string filmstrip;
 	int filmstrip_frames = 60;
+	/** Frames run before the first one written, so a long capture can be made in parts. */
+	int filmstrip_start = 0;
+	/** A JSON array, one entry per frame from the document's first: an object of model names, each holding
+	    values written into that model before the frame is drawn, or null to leave the models alone. */
+	std::string filmstrip_data;
 	std::string json_report;
 	/** Where every text element laid out. Written after the frames settle, so it describes the
 	    same state a screenshot taken with the same arguments would. */
@@ -92,7 +97,11 @@ struct Options {
 	/** Redraws captures, and re-runs the contrast check, as this colour vision sees them. */
 	ColourVision simulate = ColourVision::Normal;
 
-	/** Render `filmstrip_frames` and count how often the whole screen changes brightness. */
+	/** Colour as a screen document gets it from Slate, or as a world document drawn after the tonemapper
+	    gets it: encoded throughout, with nothing decoded. */
+	bool after_tonemap = false;
+
+	/** Render `filmstrip_frames` and count flashes by area, as WCAG 2.3.1 defines them. */
 	bool flash_check = false;
 
 	/** Hides the layers marked folio-screen-effect: the vignettes, tints and flashes a game paints
@@ -137,9 +146,13 @@ struct Options {
 	bool reload_textures = false;
 	/** Read and write generated fields under <root>/.folio-cache. */
 	bool font_cache = true;
+	bool layout_cache = true;
+	bool layout_cache_check = false;
 	/** Shape with HarfBuzz. Off measures one glyph per codepoint with legacy kerning, which is
 	    what a build without HarfBuzz does and what a metrics diff is taken against. */
 	bool complex_shaping = true;
+	/** Hint text at or below this many pixels, 0 for never; negative keeps the engine's default. */
+	float hint_below = -1.0f;
 
 	/** True when the run renders a fixed number of frames and exits. */
 	bool IsOneShot() const { return !screenshot.empty() || !keys.empty() || dump_tree || !metrics_report.empty()

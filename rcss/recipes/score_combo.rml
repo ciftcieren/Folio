@@ -1,0 +1,274 @@
+<rml>
+<head>
+	<link type="text/template" href="/folio/lib/lib.rml"/>
+	<style>
+		/*
+		 * An arcade score with a combo counter. The score counts up to its new value rather than jumping,
+		 * and each hit's points pop beside it. The combo count punches on every hit, the multiplier
+		 * punches when it climbs, and a bar under them empties as the combo runs out of time, turning red
+		 * and blinking near the end. When the combo breaks, the count greys out, shakes and drops, and
+		 * "Break" stamps over it.
+		 *
+		 * The "score_combo" model this expects:
+		 *
+		 *   ScoreText    string  the score as drawn this frame, counting toward the real one: "1,284,350"
+		 *   GainText     string  the last hit's points: "+12,400"
+		 *   bGainFlip    bool    toggled on every hit, which pops GainText again
+		 *   Combo        int     hits in the current combo
+		 *   Multiplier   int     the score multiplier, 1 and up
+		 *   bMultFlip    bool    toggled when the multiplier climbs, which punches it
+		 *   bHitFlip     bool    toggled on every hit, which punches the count
+		 *   Decay        float   1 to 0, the time left before the combo breaks
+		 *   State        string  "idle" (no combo), "live" or "broken" (the break plays, then idle)
+		 *
+		 * The rules (the window, the multiplier steps and the count-up) are the game's.
+		 * docs/tutorials/score_combo.md writes them and fills the model.
+		 */
+		body {
+			position: relative;
+			width: 100%;
+			height: 100%;
+			background-color: transparent;
+			pointer-events: none;
+			focus: none;
+		}
+
+		/* Top right, inside the safe area. */
+		.score-combo {
+			position: absolute;
+			right: 5%;
+			top: 5%;
+			width: 420dp;
+			display: flex;
+			flex-direction: column;
+			align-items: flex-end;
+		}
+
+		.score-combo-label {
+			font-size: 0.7rem;
+			font-weight: bold;
+			letter-spacing: 2dp;
+			text-transform: uppercase;
+			color: #e8e8f0;
+			font-effect: outline(1dp #000000);
+		}
+
+		.score-combo-score-row { position: relative; }
+
+		/* Right-aligned, so a count-up only moves the left edge. A monospaced face would hold every
+		   digit still but gives each comma a full digit's width. */
+		.score-combo-score {
+			font-family: Inter;
+			font-weight: 800;
+			font-size: 2.4rem;
+			line-height: 1.1;
+			color: #ffffff;
+			font-effect: outline(2dp #000000);
+		}
+
+		/* The last hit's points, left of the score. Ends invisible, so it shows only after a hit. */
+		.score-combo-gain {
+			position: absolute;
+			right: 100%;
+			top: 0.5rem;
+			margin-right: 12dp;
+			white-space: nowrap;
+			font-weight: 800;
+			font-size: 1.2rem;
+			color: #ffd84a;
+			font-effect: outline(2dp #000000);
+			opacity: 0;
+			animation: 0.8s linear gain-pop;
+		}
+		.score-combo-gain.score-combo-flip { animation: 0.801s linear gain-pop; }
+
+		@keyframes gain-pop {
+			0%   { transform: translate(0dp, 8dp) scale(0.6); opacity: 1; }
+			15%  { transform: translate(0dp, 0dp) scale(1.15); }
+			30%  { transform: translate(0dp, 0dp) scale(1); opacity: 1; }
+			100% { transform: translate(0dp, -14dp) scale(1); opacity: 0; }
+		}
+
+		/* --- The combo ------------------------------------------------------------------------- */
+
+		.score-combo-counter {
+			display: flex;
+			flex-direction: column;
+			align-items: flex-end;
+			margin-top: 14dp;
+		}
+		.score-combo-counter.score-combo-idle { visibility: hidden; }
+
+		.score-combo-counter-row {
+			position: relative;
+			display: flex;
+			flex-direction: row;
+			align-items: flex-end;
+			gap: 10dp;
+		}
+
+		.score-combo-count {
+			font-style: italic;
+			font-weight: 900;
+			font-size: 3.6rem;
+			line-height: 1;
+			color: #ffffff;
+			font-effect: outline(2dp #000000);
+			transform-origin: 100% 100%;
+		}
+
+		.score-combo-word {
+			font-style: italic;
+			font-weight: 800;
+			font-size: 1rem;
+			letter-spacing: 1dp;
+			text-transform: uppercase;
+			color: #ffd84a;
+			font-effect: outline(2dp #000000);
+			margin-bottom: 8dp;
+		}
+
+		.score-combo-mult {
+			padding: 2dp 10dp;
+			margin-bottom: 6dp;
+			border-radius: 6dp;
+			background-color: #ffd84a;
+			color: #14141a;
+			font-weight: 900;
+			font-size: 1.2rem;
+			line-height: 1.2;
+			transform-origin: 50% 50%;
+		}
+
+		.score-combo-decay {
+			position: relative;
+			width: 220dp;
+			height: 6dp;
+			margin-top: 6dp;
+			border-radius: 3dp;
+			background-color: #000000b0;
+		}
+
+		/* Empties toward the right edge, under the count it belongs to. Scaled, never resized. */
+		.score-combo-decay-fill {
+			position: absolute;
+			left: 0;
+			top: 0;
+			width: 100%;
+			height: 100%;
+			border-radius: 3dp;
+			background-color: #ffffff;
+			transform-origin: 100% 50%;
+		}
+
+		/* About to break: red, blinking under twice a second. */
+		.score-combo-low .score-combo-decay-fill { background-color: #ff4a4a; animation: 0.3s sine-in-out infinite alternate decay-blink; }
+		@keyframes decay-blink {
+			from { background-color: #ff4a4a; }
+			to   { background-color: #ffc0c0; }
+		}
+
+		.score-combo-live .score-combo-count                    { animation: 0.22s linear count-punch; }
+		.score-combo-live.score-combo-hit .score-combo-count    { animation: 0.221s linear count-punch; }
+		.score-combo-live .score-combo-mult                     { animation: 0.3s linear mult-punch; }
+		.score-combo-live.score-combo-mult-up .score-combo-mult { animation: 0.301s linear mult-punch; }
+
+		@keyframes count-punch {
+			0%   { transform: scale(1.35); }
+			40%  { transform: scale(0.95); }
+			100% { transform: scale(1); }
+		}
+
+		@keyframes mult-punch {
+			0%   { transform: scale(1.6) rotate(-8deg); }
+			50%  { transform: scale(0.92) rotate(2deg); }
+			100% { transform: scale(1) rotate(0deg); }
+		}
+
+		/* --- The break --------------------------------------------------------------------------- */
+
+		/* Each leaf fades itself: opacity on the whole block would multiply through the overlaps. */
+		.score-combo-broken .score-combo-count, .score-combo-broken .score-combo-word, .score-combo-broken .score-combo-mult, .score-combo-broken .score-combo-decay { opacity: 0; }
+		.score-combo-broken .score-combo-count { color: #8a8a99; animation: 0.9s linear count-break; }
+		.score-combo-broken .score-combo-word  { animation: 0.3s linear fade-out; }
+		.score-combo-broken .score-combo-mult  { animation: 0.3s linear fade-out; }
+		.score-combo-broken .score-combo-decay { animation: 0.3s linear fade-out; }
+
+		@keyframes count-break {
+			0%   { transform: translate(0dp, 0dp) rotate(0deg); opacity: 1; color: #ff4a4a; }
+			8%   { transform: translate(-8dp, 0dp) rotate(0deg); }
+			16%  { transform: translate(7dp, 0dp) rotate(0deg); color: #8a8a99; }
+			24%  { transform: translate(-5dp, 0dp) rotate(0deg); }
+			32%  { transform: translate(3dp, 0dp) rotate(0deg); }
+			45%  { transform: translate(0dp, 0dp) rotate(0deg); opacity: 1; }
+			100% { transform: translate(-10dp, 60dp) rotate(-14deg); opacity: 0; color: #8a8a99; }
+		}
+
+		@keyframes fade-out {
+			from { opacity: 1; }
+			to   { opacity: 0; }
+		}
+
+		/* The word that stamps over the count when it breaks. */
+		.score-combo-break {
+			position: absolute;
+			right: 0;
+			bottom: 0.4rem;
+			white-space: nowrap;
+			font-style: italic;
+			font-weight: 900;
+			font-size: 2rem;
+			color: #ff4a4a;
+			font-effect: outline(2dp #000000);
+			transform-origin: 100% 50%;
+			opacity: 0;
+		}
+		.score-combo-broken .score-combo-break { animation: 1s linear break-stamp; }
+
+		@keyframes break-stamp {
+			0%   { transform: scale(2.4) rotate(-6deg); opacity: 0; }
+			15%  { transform: scale(0.95) rotate(-6deg); opacity: 1; }
+			25%  { transform: scale(1) rotate(-6deg); opacity: 1; }
+			75%  { transform: scale(1) rotate(-6deg); opacity: 1; }
+			100% { transform: scale(1) rotate(-6deg) translateY(-10dp); opacity: 0; }
+		}
+
+		/* The theme's `animation: none` loses to the rules above, so the HUD answers the setting itself:
+		   no punch, pop or shake, and a break simply clears. */
+		@media (theme: reduced-motion)
+		{
+			.score-combo-gain, .score-combo-gain.score-combo-flip, .score-combo-live .score-combo-count, .score-combo-live.score-combo-hit .score-combo-count, .score-combo-live .score-combo-mult, .score-combo-live.score-combo-mult-up .score-combo-mult,
+			.score-combo-low .score-combo-decay-fill, .score-combo-broken .score-combo-count, .score-combo-broken .score-combo-word, .score-combo-broken .score-combo-mult, .score-combo-broken .score-combo-decay,
+			.score-combo-broken .score-combo-break { animation: none; }
+		}
+	</style>
+</head>
+
+<body data-model="score_combo">
+	<div class="score-combo">
+		<div class="score-combo-label" data-loc="score_label">Score</div>
+		<div class="score-combo-score-row">
+			<div class="score-combo-gain" folio-hidden data-noloc data-class-score-combo-flip="bGainFlip">{{ GainText }}</div>
+			<div class="score-combo-score" data-noloc>{{ ScoreText }}</div>
+		</div>
+
+		<div class="score-combo-counter"
+			data-class-score-combo-idle="State == 'idle'"
+			data-class-score-combo-live="State == 'live'"
+			data-class-score-combo-broken="State == 'broken'"
+			data-class-score-combo-hit="bHitFlip"
+			data-class-score-combo-mult-up="bMultFlip"
+			data-class-score-combo-low="Decay &lt; 0.3">
+			<div class="score-combo-counter-row">
+				<div class="score-combo-mult" data-noloc>×{{ Multiplier }}</div>
+				<div class="score-combo-count" data-noloc>{{ Combo }}</div>
+				<div class="score-combo-break" folio-hidden data-loc="combo_break">Break</div>
+			</div>
+			<div class="score-combo-word" data-loc="combo_word">Combo</div>
+			<div class="score-combo-decay" folio-hidden>
+				<div class="score-combo-decay-fill" data-style-transform="'scaleX(' + Decay + ')'"></div>
+			</div>
+		</div>
+	</div>
+</body>
+</rml>

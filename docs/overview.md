@@ -2,9 +2,13 @@
 
 **Custom UI Rendering Framework for Unreal Engine 5.** HTML/CSS-style markup provides rapid development and iteration. Polished results in minutes with Folio instead of days with UMG/Slate. Infinitely scalable; sharp at every size. Data-driven vector gauges written as plain text. World-space UI unaffected by TAA/TSR. Surface projected UI. Common game functionality included.
 
-https://github.com/user-attachments/assets/99d463db-cf0a-4f49-a49e-746acc4db9af
+[![Folio 2.0 showcase: a main menu, a racer, a shooter, an MMO raid, a hacking thriller, an RTS and a survival game, all Folio UI](images/showcase.jpg)](https://youtu.be/jgsmPtJ0mls)
 
 Folio is free, source included, and built to be the UI layer of a shipping game, from a solo project to a full production, from indie to AAA.
+
+## Download
+
+**[Download Folio and Folio Studio for Windows](download.md)**: prebuilt, so you unzip them and open them. To build from source on any platform, see [build from source](build_from_source.md).
 
 ## Get started
 
@@ -17,14 +21,6 @@ Requires Unreal Engine 5.8 or later, with Deferred or Forward rendering.
 | **[UI_CONVENTIONS.md](../UI_CONVENTIONS.md)** | What the stylesheet language supports. It is close to CSS and is not CSS; read this before writing any |
 | **[AGENTS.md](../AGENTS.md)** | The brief to hand an AI agent asked to build UI with Folio |
 | **[Troubleshooting](hello_world.md#if-nothing-appears)** | A document that does not appear; [known gaps](known_gaps.md) for what Folio does not do yet |
-
-## Showcase
-
-https://github.com/user-attachments/assets/b95b546c-987c-4be1-976e-4d67f961374c
-
-<img width="1586" height="993" alt="electron_2026-10-17_15-38-03" src="https://github.com/user-attachments/assets/67319505-389a-4715-9e3d-f6a778825209" />
-
-_Released a game using Folio? Get in touch and it may appear here_
 
 ## Why Folio
 
@@ -78,7 +74,7 @@ A minute of markup results in polished animated menus. The same thing in UMG or 
 
 No binary `.uasset` - it diffs, merges, and reviews like code, because it is code. No competing for p4 locks or git conflicts.
 
-<img width="1584" height="935" alt="Folio Studio" src="https://github.com/user-attachments/assets/c4e83c80-b060-46f5-be5e-6ad856ce07c7" />
+![Folio Studio with the main menu recipe open and its New Game button selected: Files, Canvas, Code, Outline and Properties](images/studio.png)
 
 ### Unparalleled Clarity + Limitless Scaling
 
@@ -143,13 +139,31 @@ Merely a single line of text for each element.
 }
 ```
 
+### State Machines in the Stylesheet
+
+Write a button's states, inputs and transitions in a small `.fsm` file, or draw them in Folio Studio. Each state puts its classes on the element, and your stylesheet animates the change. See [state machines](state_machines.md).
+
+![An RTS build panel whose unit buttons unlock, become affordable, build and finish, each one a state machine](images/state_machine_buttons.gif)
+
+### Any Language, Either Direction
+
+Arabic and Hebrew lay out right to left, mixed with left-to-right text, set with `dir` or `direction`. See [right-to-left and mixed text](text_and_fonts.md#right-to-left-and-mixed-text).
+
+![A hacking HUD switching from English to Arabic, its panels and dialogue choices laid out right to left](images/rtl_switch.gif)
+
+### Player Settings Built In
+
+Larger text, less movement and higher contrast are each one call from your game code, against a stylesheet written to expect them. See [presentation settings](presentation_settings.md).
+
+![A survival HUD at a campfire, switching between the default look, high contrast, 150% text size and reduced motion](images/player_settings.gif)
+
 ### Animated Sprites
 
 `<flipbook>` plays a sprite sheet or numbered frames, previewable in Folio Studio. Bind its clip, frame rate, pause or frame to game data and it follows the game.
 
-Here Mario copies the player: walk, sprint, jump, fall and skid. Build it with the [sprite HUD tutorial](tutorials/sprite_hud.md).
+Here a pixel-art character copies the player: walk, sprint, jump, fall and skid. Build it with the [sprite HUD tutorial](tutorials/sprite_hud.md).
 
-VIDEO_URL
+https://github.com/user-attachments/assets/faf97aa0-4169-426c-a537-802e8cb1ad27
 
 ```html
 <flipbook data-attr-sprites="Clip" data-attr-fps="Fps"/>
@@ -193,55 +207,84 @@ A short prompt can come back as a finished working screen. Hand it [AGENTS.md](.
 
 ## In the box
 
-### Menus
+Every screen below is a recipe you copy into your own `UI/`, with a tutorial that wires it to game code. See them all in the [gallery](README.md#tutorials).
 
-Main menu, pause menu, confirmation dialog, modal focus trapping, a controls screen that rebinds against Enhanced Input.
+### Shooters
 
-### HUD
+A crosshair players customise and share as a code, with its own reticle for each weapon.
 
-Nameplates, world markers, bound input display.
+![Ten crosshair states: hip fire, aiming, shotgun, launcher and rail gun reticles, over an enemy and a teammate, reloading, a headshot and a kill](tutorials/images/crosshair.png)
 
-Damage and low-health screen effects.
+- [Crosshair](tutorials/crosshair.md) and [crosshair settings](tutorials/crosshair_settings.md)
+- [Weapon wheel](tutorials/weapon_wheel.md)
+- [Kill feed](tutorials/kill_feed.md)
+- [Helmet HUD](tutorials/visor_hud.md)
+- [Screen edge effects](tutorials/screen_edge.md)
+- [Weapon falloff graph](tutorials/weapon_falloff.md)
 
-<img width="1286" height="760" alt="mpc-hc64_2026-10-15_10-02-24" src="https://github.com/user-attachments/assets/351987e9-c955-482b-938e-00ad7a9f6dd3" />
+### RPG and MMO
 
-A helmet HUD that lags and settles with the camera.
+The HUD and screens a role-playing game needs, from the action bar to the character creator.
 
-https://github.com/user-attachments/assets/6a28104d-f75e-4d6d-82de-1aaeb25269ce
+![An action bar with cooldown sweeps, charges and the bound key under each slot](tutorials/images/action_bar.png)
 
-### Dialogue
+- [Action bar](tutorials/action_bar.md), [buffs](tutorials/buffs.md) and [damage numbers](tutorials/damage_numbers.md)
+- [Quest tracker](tutorials/quest_tracker.md) and [dialogue](tutorials/dialogue.md)
+- [Party frames](tutorials/party_frames.md)
+- [Item card](tutorials/item_tooltip.md), [inventory](tutorials/inventory.md), [grid inventory](tutorials/grid_inventory.md) and [paper doll](tutorials/paper_doll.md)
+- [Skill tree](tutorials/skill_tree.md) and [character creator](tutorials/character_creator.md)
 
-A fading typewriter effect. Rich text with emphasis inside one translatable line. Shared names for places via localized lookup tables.
+### Action and arcade
 
-![A dialogue box typing out: You must go to the Mountain Temple, I... think? with must in red and the place name in blue](images/dialogue.gif)
+A style rank that climbs from D to SSS as the player varies their attacks.
 
-### Stamina Wheel
+![Style ranks from D to SSS, each with its own colour and meter](tutorials/images/style_rank.png)
 
-<img width="417" height="275" alt="UnrealEditor-Win64-DebugGame_2026-10-17_22-11-22" src="https://github.com/user-attachments/assets/211b6d16-67a7-4949-bbad-c6820a86d3eb" />
+- [Style rank](tutorials/style_rank.md)
+- [Score and combo](tutorials/score_combo.md)
+- [Boss health bar](tutorials/boss_health.md)
+- [Results screen](tutorials/results_screen.md)
+- [Stamina wheel](tutorials/stamina_wheel.md) and [a sprite that copies the player](tutorials/sprite_hud.md)
 
-### Inventory
+### Strategy and racing
 
-A grid with drag and drop, 3D items in cells, a paper doll, a list of ten thousand items that allocates nothing while scrolling.
+A minimap that turns with the camera, and dials drawn from plain text.
 
-![An inventory grid with items of different sizes, a rifle spanning four cells, and a highlighted drop target](images/inventory.png)
+![A speedometer at 187 km/h beside a tachometer in fourth gear near the redline](tutorials/images/speedometer.png)
+
+- [Minimap](tutorials/minimap.md)
+- [Resource bar](tutorials/resource_bar.md), [build menu](tutorials/build_menu.md) and [unit selection](tutorials/unit_selection.md)
+- [Speedometer](tutorials/speedometer.md) and [race HUD](tutorials/race_hud.md)
+
+### Survival
+
+Vitals that show when they change or run low, and a crafting screen with a ring that fills while you hold.
+
+![A crafting screen listing recipes, with the ingredients you have and the ones you lack](tutorials/images/crafting.png)
+
+- [Survival vitals](tutorials/survival_vitals.md)
+- [Crafting](tutorials/crafting.md)
+
+### Menus and screens
+
+The screens every game ships, wired to Enhanced Input and Folio's accessibility settings.
+
+![The main menu recipe: a large title and an angled column of library menu items over drifting motes](images/main_menu.png)
+
+- [Settings](tutorials/settings.md) and [controls](tutorials/keybinding.md)
+- [Save slots](tutorials/save_slots.md) and [shop](tutorials/shop.md)
+- [Toasts](tutorials/toasts.md) and [interaction prompt](tutorials/interact_prompt.md)
+- [Main menu, pause and confirm](components_and_themes.md) and [subtitles](subtitles.md)
+- [Loading screen](tutorials/loading_screen.md)
 
 ### Terminals
 
-CRT and LCD terminals that you can interact with. Draggable, resizable windows, text fields, and even a recycle bin.
+CRT and LCD terminals that you can interact with. Draggable, resizable windows, text fields, and even a recycle bin. A web browser on an in-game computer.
 
 <img width="490" height="258" alt="electron_2026-10-15_09-49-05" src="https://github.com/user-attachments/assets/f1d531cd-b46c-4e55-b437-45c3d3ed54bf" />
 
-### Classic Subtitles
-
-Stacked closed captions in the classic shooter style. Several speakers at once, each line on its own timer.
-
-<img width="343" height="161" alt="mpc-hc64_2026-10-15_10-00-29" src="https://github.com/user-attachments/assets/e57a2ac5-a5ba-4da9-a59a-bf414dd95e9c" />
-
-### Components
-
-Buttons, sliders, toggles, tab bars, lists, panels, scroll bars, drifting motes. All readily accessible from [Folio Studio](studio.md)'s library.
-
-![A main menu titled FOLIO with Continue, New Game, Options and Quit buttons over drifting motes](images/components.gif)
+- [CRT terminal](tutorials/crt_terminal.md)
+- [Web browser](tutorials/web_terminal.md)
 
 ## Platform support
 
@@ -252,7 +295,7 @@ Buttons, sliders, toggles, tab bars, lists, panels, scroll bars, drifting motes.
 | The plugin in the Unreal editor | Supported | Beta | Beta |
 | Building its libraries (`build_ue_libs.sh`) | Supported | Beta | Beta |
 | Folio Studio | Supported | Beta | Beta |
-| `uipreview` | Supported | Not ported | Not ported |
+| `uipreview` | Supported | Untested | Untested |
 
 ### Shipping
 
@@ -283,3 +326,10 @@ To build Folio's tools or work on Folio itself, see [Building Folio](building.md
 For a commercial license, open an issue or ask the author.
 
 Contributions are accepted only with the right for the author to relicense them, so a commercial license can cover the whole of Folio.
+
+## Support Folio
+
+Folio is free. If it saves you time, you can support its development.
+
+- [GitHub Sponsors](https://github.com/sponsors/vaei)
+- [Ko-fi](https://ko-fi.com/jaredtaylor)

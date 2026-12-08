@@ -3,6 +3,22 @@
 	const root = document.currentScript?.dataset.root ?? './';
 	const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
+	// The Support popup opens under the button that opened it, kept inside the window.
+	const supportPop = document.getElementById('support-pop');
+	supportPop?.addEventListener('beforetoggle', (e) =>
+	{
+		const opener = [...document.querySelectorAll('[popovertarget="support-pop"]')].find((b) => b.offsetParent !== null);
+		if (e.newState !== 'open' || !opener)
+		{
+			return;
+		}
+		const at = opener.getBoundingClientRect();
+		const width = Math.min(340, innerWidth - 24);
+		supportPop.style.inset = 'auto';
+		supportPop.style.top = `${Math.round(at.bottom + 12)}px`;
+		supportPop.style.left = `${Math.round(Math.max(12, Math.min(at.left + at.width / 2 - width / 2, innerWidth - width - 12)))}px`;
+	});
+
 	// Copy buttons on code screens.
 	document.addEventListener('click', async (e) =>
 	{
@@ -264,6 +280,19 @@
 		}
 	}
 
+	// A YouTube showcase shows its poster until clicked, then loads the player in its place.
+	const tube = document.querySelector('.screen-glass[data-youtube]');
+	tube?.addEventListener('click', () =>
+	{
+		const frame = document.createElement('iframe');
+		frame.src = `https://www.youtube-nocookie.com/embed/${tube.dataset.youtube}?autoplay=1&rel=0`;
+		frame.title = 'Folio showcase';
+		frame.allow = 'autoplay; encrypted-media; picture-in-picture; fullscreen';
+		frame.allowFullscreen = true;
+		tube.replaceChildren(frame);
+		tube.classList.remove('paused');
+	}, { once: true });
+
 	// The attract loop plays muted; it can be paused, and starts paused for reduced motion.
 	const loop = document.querySelector('.screen-glass video');
 	const loopToggle = document.querySelector('.loop-toggle');
@@ -286,5 +315,28 @@
 		loop.addEventListener('play', sync);
 		loop.addEventListener('pause', sync);
 		sync();
+	}
+})();
+
+// Gallery: a video card plays while it is pointed at or focused, and rests on its first frame otherwise.
+(() =>
+{
+	if (matchMedia('(prefers-reduced-motion: reduce)').matches)
+	{
+		return;
+	}
+	for (const card of document.querySelectorAll('.gallery a'))
+	{
+		const video = card.querySelector('video');
+		if (!video)
+		{
+			continue;
+		}
+		const play = () => video.play().catch(() => {});
+		const stop = () => video.pause();
+		card.addEventListener('pointerenter', play);
+		card.addEventListener('pointerleave', stop);
+		card.addEventListener('focus', play);
+		card.addEventListener('blur', stop);
 	}
 })();

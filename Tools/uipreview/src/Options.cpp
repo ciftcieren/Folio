@@ -58,6 +58,11 @@ void PrintUsage(std::FILE* stream)
 		"                        follows the viewport, as Unreal scales a resized game window\n"
 		"  --dp-reference <N>    Shortest side that means a ratio of 1 (default 1080)\n"
 		"  --root <DIR>          Directory paths resolve against (default: derived)\n"
+		"  --no-layout-cache     Lay out the whole document on every change, as RmlUi does\n"
+		"  --layout-cache-check  Lay out every pass again without the layout cache and report\n"
+		"                        any element that lands differently\n"
+		"  --no-font-cache       Generate every glyph instead of reading the glyph cache. Text\n"
+		"                        pixels can then be compared exactly between runs\n"
 		"  --font <FILE>         Register a font face. Repeatable. No typeface is bundled;\n"
 		"                        when omitted, fonts under <root>/UI/fonts are used, then\n"
 		"                        the engine's Roboto\n"
@@ -72,6 +77,12 @@ void PrintUsage(std::FILE* stream)
 		"                        filmstrip.json naming them. Captures an animation over time\n"
 		"                        rather than the state it settles into\n"
 		"  --filmstrip-frames <N>  How many frames the filmstrip is (default 60)\n"
+		"  --filmstrip-start <N>  Run N frames before writing the first, to capture a long\n"
+		"                        animation in parts. Frames are named by their index from 0\n"
+		"  --filmstrip-data <FILE>  A JSON array with one entry per frame, or null: an object of\n"
+		"                        model names, each holding values written into that model before\n"
+		"                        the frame is drawn, as the game would. \"@themes\": {\"name\": true}\n"
+		"                        turns themes on and off, and \"@text-scale\": N sets the text scale\n"
 		"  --frames <N>          Frames pumped before a capture (default 30)\n"
 		"  --dt <MS>             Simulated milliseconds per frame (default 16.67, 0 freezes)\n"
 		"  --bake <SEL>=<FILE>   Render one element alone, on nothing, cropped to its box, and\n"
@@ -91,8 +102,13 @@ void PrintUsage(std::FILE* stream)
 		"Navigation\n"
 		"  --keys <LIST>         Inject a comma separated input sequence, then report focus.\n"
 		"                        up down left right confirm back tab shift+tab space\n"
-		"                        pageup pagedown home end a-z 0-9 wait[:N]\n"
-		"                        click:<selector> text:<string>\n"
+		"                        pageup pagedown home end backspace delete a-z 0-9 wait[:N]\n"
+		"                        click:<selector>[@<F>] text:<string>\n"
+		"                        @F clicks a fraction F across the element instead of its centre.\n"
+		"                        A focused text field reports its value and selection\n"
+		"                        fire:[#id ]<trigger> set:[#id ]<input>=<value>, for a state machine\n"
+		"                        data:<file.json> assigns the data model; hide, show\n"
+		"                        the document\n"
 		"                        Letters win over gamepad face button names: use confirm/back\n"
 		"  --dump-tree           Print the element tree with focus and nav attributes\n"
 		"\n"
@@ -115,11 +131,14 @@ void PrintUsage(std::FILE* stream)
 		"  --instant-text        Every <text> arrives whole, as the setting does\n"
 		"  --no-screen-effects   Hide the layers marked folio-screen-effect: the vignettes, tints\n"
 		"                        and flashes a game paints over the whole view\n"
-		"  --flash-check         Render --filmstrip-frames frames and report flashing over the\n"
-		"                        WCAG limit of three a second, which is a seizure risk and a\n"
-		"                        certification question\n"
+		"  --flash-check         Render --filmstrip-frames frames and report general or red\n"
+		"                        flashing over the WCAG limit of three a second in any quarter\n"
+		"                        of a ten-degree field, with the region and time\n"
 		"  --simulate <VISION>   Redraw captures, and re-check contrast, as protanopia,\n"
 		"                        deuteranopia, tritanopia or achromatopsia sees them\n"
+		"  --draw-mode <MODE>    The colour pipeline to draw with: screen, as Slate draws a screen\n"
+		"                        document (the default), or after-tonemap, as a world document in\n"
+		"                        that mode draws\n"
 		"  --metrics-report <FILE>  Write where every piece of text laid out, for diffing a\n"
 		"                        change to the text engine against a known good run\n"
 		"  --reload-textures     Release every texture between two renders before capturing,\n"
@@ -131,6 +150,8 @@ void PrintUsage(std::FILE* stream)
 		"                        binary was built against and exits\n"
 		"  --simple-shaping      Measure one glyph per codepoint with legacy kerning instead of\n"
 		"                        shaping with HarfBuzz\n"
+		"  --hint-below <PX>     Draw text at this many pixels or fewer from hinted bitmaps rather\n"
+		"                        than distance fields (default 18). 0 turns hinting off\n"
 		"  -h, --help            This text\n"
 		"\n"
 		"Exit codes: 0 ok, 1 document errors, 2 usage, 3 init failure, 4 runtime failure,\n"
@@ -165,8 +186,23 @@ ParseResult ParseCommandLine(int argc, char** argv, Options& o, std::string& err
 			o.watch = false;
 		else if (arg == "--no-font-cache")
 			o.font_cache = false;
+		else if (arg == "--no-layout-cache")
+			o.layout_cache = false;
+		else if (arg == "--layout-cache-check")
+			o.layout_cache_check = true;
 		else if (arg == "--simple-shaping")
 			o.complex_shaping = false;
+		else if (arg == "--hint-below")
+		{
+			if (!TakeValue(argc, argv, i, "--hint-below", value, error))
+				return ParseResult::Error;
+			o.hint_below = (float)std::atof(value.c_str());
+			if (o.hint_below < 0.0f)
+			{
+				error = "--hint-below expects a size in pixels, or 0, got '" + value + "'";
+				return ParseResult::Error;
+			}
+		}
 		else if (arg == "--no-assets-wanted")
 			o.write_assets_wanted = false;
 		else if (arg == "--reload-textures")
@@ -340,6 +376,17 @@ ParseResult ParseCommandLine(int argc, char** argv, Options& o, std::string& err
 				return ParseResult::Error;
 			}
 		}
+		else if (arg == "--draw-mode")
+		{
+			if (!TakeValue(argc, argv, i, "--draw-mode", value, error))
+				return ParseResult::Error;
+			if (value != "screen" && value != "after-tonemap")
+			{
+				error = "--draw-mode expects screen or after-tonemap, got '" + value + "'";
+				return ParseResult::Error;
+			}
+			o.after_tonemap = value == "after-tonemap";
+		}
 		else if (arg == "--culture")
 		{
 			if (!TakeValue(argc, argv, i, "--culture", o.culture, error))
@@ -399,6 +446,22 @@ ParseResult ParseCommandLine(int argc, char** argv, Options& o, std::string& err
 				error = "--filmstrip-frames expects 1 to 3600, got '" + value + "'";
 				return ParseResult::Error;
 			}
+		}
+		else if (arg == "--filmstrip-start")
+		{
+			if (!TakeValue(argc, argv, i, "--filmstrip-start", value, error))
+				return ParseResult::Error;
+			o.filmstrip_start = std::atoi(value.c_str());
+			if (o.filmstrip_start < 0)
+			{
+				error = "--filmstrip-start expects 0 or more, got '" + value + "'";
+				return ParseResult::Error;
+			}
+		}
+		else if (arg == "--filmstrip-data")
+		{
+			if (!TakeValue(argc, argv, i, "--filmstrip-data", o.filmstrip_data, error))
+				return ParseResult::Error;
 		}
 		else if (arg == "--bake")
 		{

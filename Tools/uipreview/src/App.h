@@ -7,6 +7,7 @@
 #include "MissingAssets.h"
 #include "Options.h"
 #include "FolioCore/FolioBehaviours.h"
+#include "FolioCore/FolioMachine.h"
 
 #include <memory>
 #include <string>
@@ -61,6 +62,8 @@ public:
 	Rml::Context* GetContext() const { return context; }
 	PreviewRenderInterface* GetRenderInterface() const { return render_interface; }
 	Rml::ElementDocument* GetDocument() const { return document; }
+	/** Assigns the primary data model from a JSON file, resolved against the document's directory. */
+	bool AssignData(const std::string& path);
 
 	/** Reads the resolved framebuffer and writes it as a PNG. */
 	bool CaptureTo(const std::string& path);
@@ -73,6 +76,11 @@ public:
 
 	/** Prints the element tree with the attributes that drive focus and navigation. */
 	void DumpTree() const;
+
+	/** The document's state machines, which the input script and Studio poke. */
+	FFolioMachines& GetMachines() { return machines; }
+	/** Every machine as `key=state`, comma separated, in document order. Empty without machines. */
+	std::string MachineStates() const;
 
 	/** Renders options.filmstrip_frames frames and reports how often the whole screen changes brightness. */
 	bool CheckFlashing();
@@ -119,6 +127,8 @@ private:
 	/** Captures every frame from the document's first, leaving the last one unswapped so a
 	    --screenshot after it is the frame the filmstrip ends on. */
 	bool CaptureFilmstrip();
+	/** Reads --filmstrip-data, a JSON array of per-frame objects or nulls. */
+	bool ReadFilmstripData(nlohmann::ordered_json& out);
 
 	const Options& options;
 	Diagnostics& diagnostics;
@@ -161,6 +171,9 @@ private:
 
 	// Dragging, dropping and closing: the same listener the Unreal host installs.
 	FFolioBehaviours behaviours;
+	FFolioMachines machines;
+	/** Context update and the machine step after it, which every frame and every stepped moment runs. */
+	void UpdateContext();
 	std::vector<std::string> screenshots;
 	std::vector<FocusReport> focus_reports;
 

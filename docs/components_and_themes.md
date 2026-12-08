@@ -1,7 +1,7 @@
 # Components, themes and recipes
 
 One linked file gives a document a navigable component library and a default theme, and the recipes are complete screens to copy.
-![A main menu titled FOLIO with library buttons over drifting motes](images/components.gif)
+![The main menu recipe: a large title and an angled column of library menu items over drifting motes](images/main_menu.png)
 
 They live in three places:
 
@@ -51,7 +51,7 @@ The recipes are written in the token classes from `themes/default.rcss` (`.focus
 
 **A recipe that binds a model comes with a mock.** In Studio, **Library > Recipes**, then **Use**, copies the recipe to `UI/screens/` and its mock to `UI/mock/`, so `nameplate.rml` shows a name and health straight away.
 
-Every recipe passes `--strict` and `--a11y` with no findings, and `./scripts/check_recipes.sh` keeps it that way.
+Every recipe passes `--strict` and `--a11y` with no findings, and `./scripts/check_recipes.sh` keeps it that way. A recipe's own classes start with its file name (`.nameplate-bar`, not `.bar`), so pasting one next to the library cannot restyle either. The check fails a recipe that breaks this.
 
 ## Themes
 

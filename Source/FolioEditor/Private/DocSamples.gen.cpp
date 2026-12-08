@@ -25,6 +25,7 @@
 #include "Blueprint/WidgetLayoutLibrary.h"
 #include "Engine/DataTable.h"
 #include "Engine/Texture.h"
+#include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "Kismet/GameplayStatics.h"
 
@@ -51,6 +52,7 @@ namespace FolioDocSamples
 	inline UDataTable* Table = nullptr;
 	inline UDataTable* MyGlyphTable = nullptr;
 
+	inline float Health = 1.0f;
 	inline FText Line;
 	inline FText Name;
 	inline UTexture* CaptureTarget = nullptr;
@@ -141,17 +143,23 @@ namespace FolioDocSamples
 	// docs/hud_motion.md#0
 	inline void Sample_docs_hud_motion_md_0()
 	{
-		Motion->SetDocumentSource(Document);
+		Element->SetProperty("transform", Folio::ToRmlString(FString::Printf(TEXT("translate(%.2fdp, %.2fdp)"), TargetX, TargetY)));
 	}
 
 	// docs/hud_motion.md#1
 	inline void Sample_docs_hud_motion_md_1()
 	{
-		Motion->SnapToRest();
+		Motion->SetDocumentSource(Document);
 	}
 
 	// docs/hud_motion.md#2
 	inline void Sample_docs_hud_motion_md_2()
+	{
+		Motion->SnapToRest();
+	}
+
+	// docs/hud_motion.md#3
+	inline void Sample_docs_hud_motion_md_3()
 	{
 		// Two axes, always - a spring here is a point chasing a point. Drive one axis and ignore the other
 		// if that is all you need.
@@ -231,6 +239,12 @@ namespace FolioDocSamples
 
 	// docs/performance_profiling.md#0
 	inline void Sample_docs_performance_profiling_md_0()
+	{
+		Widget->SetElementTransform(TEXT("health-fill"), FVector2D::ZeroVector, FVector2D(Health, 1.0));
+	}
+
+	// docs/performance_profiling.md#1
+	inline void Sample_docs_performance_profiling_md_1()
 	{
 		Canvas->MarkDirty(TEXT("my own reason"));
 	}
@@ -322,6 +336,14 @@ namespace FolioDocSamples
 	{
 		// Native code, so it cannot be left held by an early return.
 		FFolioDocumentTreeRequest Request(TEXT("automation"));
+	}
+
+	// docs/state_machines.md#0
+	inline void Sample_docs_state_machines_md_0()
+	{
+		Widget->FireMachineTrigger(TEXT("door"), TEXT("open"));
+		Widget->SetMachineBool(TEXT("door"), TEXT("locked"), true);
+		FString State = Widget->GetMachineState(TEXT("door"));
 	}
 
 	// docs/supersampling.md#0

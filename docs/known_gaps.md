@@ -4,31 +4,37 @@ Every known limit, each with what to do instead. What *does* work is in **[UI_CO
 
 ## Renderer
 
-**Layer effects are not compared between renderers.** `box-shadow`, `filter`, `backdrop-filter` and `mask-image` draw in OpenGL in `uipreview` and through RHI in the engine, and nothing compares those pixels; layout under them is still covered by `compare_renderers.sh`. Judge a shadow's colour, a blur's radius or a gradient's edge falloff in the engine; the VSCode preview flags documents that use one.
+**A blur's edges differ slightly between renderers.** `filter: blur` and `backdrop-filter: blur` use a different kernel in each, so the band where a blur meets an unblurred edge can differ by up to about 20 levels out of 255, and more at the edge of the screen. The colour inside the blur matches.
 
 **In the world, layer effects work only in Surface mode.** In `After Tonemap` and `In Scene` the four properties are skipped with one warning naming them, and the element draws unfiltered and unmasked. Use **Surface** mode for a world document that needs them, and judge them with `examples/mask_image.rml`.
 
 **A layer costs about 3/255 of brightness.** The 8-bit sRGB round trip through the render target lands it slightly darker than the same colour drawn directly, visible only side by side. Nothing to do; it is not worth a wider target format.
 
-**A slanted edge steps.** A background antialiases its edge across one pixel, so a shallow diagonal such as a skewed panel shows steps. Draw such shapes as art, a vector sprite or a PNG baked with more than one sample; [supersampling](supersampling.md#reach-for-art-first) is the last resort.
+**A decorator's edge steps under a skew or a scale.** `background-color` and a border of one colour keep a one pixel edge under any `transform`, but a gradient or image decorator on the same element antialiases in the element's own space, so a skewed gradient panel steps and a scaled one blurs. Draw such shapes as art, a vector sprite or a PNG baked with more than one sample; [supersampling](supersampling.md#reach-for-art-first) is the last resort.
 
-**Colour in the preview never matches a screenshot of the game.** The preview does no sRGB conversion, where Slate linearises vertex colour and applies display gamma. Judge colour in the engine and trust the preview for everything else.
+**A border of mixed colours has a hard outer edge.** A border whose sides differ in colour, or that leaves a side out, is drawn without the antialiased edge a single-colour border has. Untransformed, a border's inner edge is hard too. Both show only on a curve or under a rotation. Use one border colour there.
+
+**On screen in the engine, a rounded clip without a transform has square corners.** `overflow: hidden` with `border-radius` clips children to the element's bounding rectangle there, while `uipreview`, world documents and any transformed element follow the curve. Give the children their own `border-radius`, or check the corners in the engine.
+
+**`overflow: hidden` lets absolutely positioned and transformed children draw outside the box.** Unlike CSS, RmlUi clips only when the in-flow content overflows. Add `clip: always` to the same element.
+
+**A rounded corner scaled up shows facets.** A corner is a polygon sized for the radius before `transform`, so `scale(3)` on a small radius shows its straight pieces. Give the element its real size and radius instead of scaling it up.
+
+**The preview shows the colour of a screen document or an After Tonemap world document.** `uipreview` draws as Slate draws by default, and as an After Tonemap world document draws with `--draw-mode after-tonemap`. An In Scene or Surface document passes through the tonemapper or a lit material first, which the preview cannot reproduce. Check those in the engine.
 
 ## Text
 
-**No bidirectional text.** HarfBuzz shaping works, and a right-to-left string lays out right to left, but a paragraph that mixes directions puts its runs in the wrong order. Keep each paragraph to one direction; if your game needs bidi, [open an issue](https://github.com/Fogspire/Folio/issues) and expect to test it in your game's languages before it ships.
+**Text justification is missing, and so is vertical text.** `text-align: justify` lays out as `start`, and there is no `writing-mode`.
 
-**Shaping cannot reach across scripts.** A string is cut into runs of one script each (punctuation and digits stay with whatever they follow) and each run is shaped on its own. Nothing to do unless a font relies on cross-script shaping.
+**Line breaks can still move at a fractional dp ratio.** A paragraph breaks into the same lines at ratio 1 and 2, but `font-size` rounds to whole pixels at the font engine, so at 1.5 a size can round and a word move. Never size a container to fit its text exactly at one ratio; check two with `--dp-ratio`.
 
-**Small text has no hinting.** Distance-field glyphs have no hinting, stem snapping or subpixel antialiasing, so at 12-14dp on a 1080p display stem widths vary slightly. Check your smallest body text on the target display; `--a11y` treats 12dp as a hard floor.
-
-**Line breaks move with the dp ratio.** Advances are unhinted and rounded per size, so words move between ratios. Never size a container to fit its text exactly at one ratio; check two with `--dp-ratio`.
+**Hinted text has no subpixel antialiasing.** Small text is grayscale hinted, with gamma correction set by its colour rather than the colour behind it, so mid-grey text on a mid-grey ground is corrected for neither. Look at small text on its real background.
 
 **Font effects reach about 0.104em.** An `outline`, `glow`, `shadow` or `blur` past that clamps, with a warning naming the limit. For more, use `filter: glow(...)` or `filter: drop-shadow(...)` on the element, or re-bake with a higher `pxrange` at a quadratic cost in atlas area.
 
 **Shader filters preview as GLSL you write.** A `filter: shader(...)` pass is the game's engine code; `uipreview` and Studio run `UI/filters/<name>.frag` instead, or draw the element unfiltered without one. See [shader filters](shader_filters.md).
 
-**Grid is a subset.** No named lines or areas, `dense`, `subgrid` or `inline-grid`, and `fr` tracks ignore their content's size. See [layout](layout.md).
+**Grid is a subset.** It lacks `subgrid` and `inline-grid`, and a grid ignores `justify-content` and `align-content`. See [layout](layout.md).
 
 **A revealing `<text>` rebuilds its geometry every frame while it types.** It returns to cached geometry when the last character lands, and nothing enforces a limit. Fine for a dialogue box; avoid a screen full of them typing at once.
 
@@ -48,11 +54,9 @@ Every known limit, each with what to do instead. What *does* work is in **[UI_CO
 
 ## Paths
 
-**A path is one flat colour per stroke and fill.** No gradients. For shaded art, use a vector sprite or a PNG.
+**A path gradient is laid out over the content box only.** SVG's `gradientUnits` and `gradientTransform` have no equivalent. Size the box to the shape, or shade with a vector sprite.
 
-**A crossing translucent stroke darkens where it overlaps itself.** Each pass over the same pixels blends again, unlike SVG, which composites the stroke once. Opaque strokes are unaffected, and a fill is drawn once wherever it overlaps itself.
-
-**A hairpin turn shows faint light specks inside the stroke.** Where the two sides of a sharp turn overlap, their antialiased edges brighten each other slightly. Nothing to do; it is under a tenth of the stroke's brightness.
+**A translucent path rebuilds more slowly than an opaque one.** Its stroke is unioned before it is drawn, which takes around 0.1 to 1 ms each time `d` or a property changes on a long, curvy path. One gauge updating every frame is fine, but dozens of translucent paths changing at once are not. `opacity` below 1 counts as translucent. Use an opaque colour on paths that change often. Its antialiased edge also has a few pixels slightly brighter than the rest, where pieces of the stroke meet at its outline.
 
 ## Accessibility
 
@@ -60,23 +64,29 @@ Every known limit, each with what to do instead. What *does* work is in **[UI_CO
 
 **Roles are limited to what the platform layer has.** To a platform screen reader a heading reads as text, a region as a pane and a progress bar as a read-only slider. The game's own reader announces headings and table columns properly; the platform half needs engine work on `EAccessibleWidgetType`.
 
-**Only one speech back end ships.** `SetScreenReader` uses SAPI, so outside Windows it reports unavailable and turns itself off. On a console use the platform narrator, or write an `ISpeechBackend` (six functions) against the platform's speech API and install it with `Folio::FSpeech::SetBackend`.
+**The macOS and Linux voices have not been run.** `SetScreenReader` speaks through AVSpeechSynthesizer on macOS and speech-dispatcher on Linux, but neither back end has been compiled on its platform or heard. Check both before relying on them, and report what you find. On a console, `SetScreenReader` reports unavailable: use the platform narrator, or write an `ISpeechBackend` (six functions) against the platform's speech API and install it with `Folio::FSpeech::SetBackend`.
 
 **Text scale reaches `rem` and nothing else.** Rules in `dp` or `px` stay where they are. Size your type in `rem` against one `dp` root as the shipped theme does, and run `uipreview --text-scale 1.5 --a11y` to list text that could not move.
 
 **Reduced motion cannot reach motion that is drawn.** It stops transitions, animations and smooth scroll, but not a video, a render-target surface or anything a game writes from its own tick. Read `IsReducedMotionOn` in anything you drive per frame (`UFolioHudMotion` already does); a typing `<text>` has its own [text speed](presentation_settings.md#text-speed) setting.
 
+**An exit on a `data-for` row animates the last row.** `data-for` has no keys, so removing an item from the middle shifts the rows below it up at once, and the last row plays the exit. Exits look right on lists that grow and shrink at the end.
+
+**Siblings close up at once after an exit.** An element playing its `exit-animation` keeps its layout box until it has gone, and then the elements around it move into the space in one frame. Animating the gap closed would mean animating `height`, which costs a layout each frame.
+
+**A shown element does not replay its entry.** `animation` restarts only when the property changes, so an element that `data-if` hides and shows again appears in its finished state. Put the entry `animation` on a class that the game sets each time it shows the element.
+
 **Reduced motion stops transition-completed events.** No transition starts, so no `transitionend` arrives. Sequence off a timer, an animation-completed callback or an explicit call instead.
 
-**Announcements are not guaranteed to arrive.** `folio-announce` and `FFolioAccessibilityTree::Announce` go through Unreal's best-effort `MakeAccessibleAnnouncement` (Windows, Mac and iOS), where two close together can stomp one another. Never use one for something the player cannot get any other way.
+**Announcement pacing is an estimate.** A platform reader never says when it finished a line, so Folio spaces `folio-announce` and `Announce` lines by their length at `folio.Accessibility.AnnounceRate`. A player reading slower than that can still be cut off, and one reading faster waits. Unreal's `MakeAccessibleAnnouncement` reaches readers only on Windows, Mac and iOS, so never use an announcement for something the player cannot get any other way.
 
 **The accessibility walk covers the whole document, ten times a second.** A changed document is walked in full, at a cost proportional to its size, and nothing is walked while nobody is listening. Measure a large screen under a reader with `stat Folio` (*Accessibility walk*); `folio.Accessibility.WalkInterval` sets the rate.
 
-**The flash check measures the whole frame.** `--flash-check` averages luminance over the entire capture, so a strobe over part of the screen is diluted, and it sees nothing the preview does not render (the scene, video, shaders on their own clock). Judge anything near the threshold by eye as well; see **[accessibility](accessibility.md)**.
+**The flash check sees only what the preview renders.** `--flash-check` measures by area as WCAG defines it, but not the scene, a video or a shader on its own clock, and its ten-degree field is scaled to the capture size rather than to a real screen and viewing distance. Judge anything near the threshold by eye as well; see **[accessibility](accessibility.md#flashing)**.
 
 ## Engine integration
 
-**macOS and Linux are beta, and `uipreview` is Windows only.** The plugin is enabled and builds on both but is not tested there by the author. Report rough edges; use [Folio Studio](studio.md), which runs on all three.
+**macOS and Linux are beta, and `uipreview` is untested there.** The plugin is enabled and builds on both but is not tested there by the author. `uipreview` has Linux and macOS code and [Linux build steps](building.md#linux-cloud-sessions-ci), but nobody checks a build on either between releases. Report rough edges; use [Folio Studio](studio.md), which runs on all three.
 
 **A dedicated server builds Folio with nothing to draw.** Server targets leave FreeType out, as Slate does, and RmlUi is never started, so every document stays empty. Game code that uses Folio builds for the server unchanged; nothing needs moving into a client-only module.
 

@@ -7,6 +7,8 @@
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
+#include <RmlUi/Core/Elements/ElementFormControlInput.h>
+#include <RmlUi/Core/Elements/ElementFormControlTextArea.h>
 
 #include <algorithm>
 #include <cstdio>
@@ -44,6 +46,8 @@ const KeyName kKeyNames[] = {
 	{"rb", Rml::Input::KI_NEXT},
 	{"home", Rml::Input::KI_HOME},
 	{"end", Rml::Input::KI_END},
+	{"backspace", Rml::Input::KI_BACK},
+	{"delete", Rml::Input::KI_DELETE},
 };
 
 std::string Lower(std::string text)
@@ -65,6 +69,25 @@ std::string Sanitize(const std::string& token)
 	for (const char c : Lower(token))
 		out += std::isalnum((unsigned char)c) ? c : '_';
 	return out;
+}
+
+/** A text field's value and selection, in bytes, appended to its description so a script can assert what it typed. */
+std::string DescribeTextField(Rml::Element* element)
+{
+	int begin = 0, end = 0;
+	if (auto input = rmlui_dynamic_cast<Rml::ElementFormControlInput*>(element))
+		input->GetSelection(&begin, &end, nullptr);
+	else if (auto area = rmlui_dynamic_cast<Rml::ElementFormControlTextArea*>(element))
+		area->GetSelection(&begin, &end, nullptr);
+	else
+		return {};
+
+	const std::string type = element->GetAttribute<Rml::String>("type", "");
+	if (type == "checkbox" || type == "radio" || type == "range" || type == "submit" || type == "button")
+		return {};
+
+	return " value=\"" + element->GetAttribute<Rml::String>("value", "") + "\" selection=" + std::to_string(begin) + "-" +
+		std::to_string(end);
 }
 
 } // namespace
@@ -96,6 +119,27 @@ bool ParseInputScript(const std::string& text, std::vector<InputStep>& out_steps
 		{
 			step.kind = InputStep::Kind::Text;
 			step.argument = token.substr(5);
+			out_steps.push_back(step);
+			continue;
+		}
+		if (lowered.rfind("data:", 0) == 0)
+		{
+			step.kind = InputStep::Kind::Data;
+			step.argument = token.substr(5);
+			out_steps.push_back(step);
+			continue;
+		}
+		if (lowered == "hide" || lowered == "show")
+		{
+			step.kind = (lowered == "hide" ? InputStep::Kind::Hide : InputStep::Kind::Show);
+			out_steps.push_back(step);
+			continue;
+		}
+		if (lowered.rfind("fire:", 0) == 0 || lowered.rfind("set:", 0) == 0)
+		{
+			const bool fire = lowered[0] == 'f';
+			step.kind = fire ? InputStep::Kind::Fire : InputStep::Kind::Set;
+			step.argument = Trim(token.substr(fire ? 5 : 4));
 			out_steps.push_back(step);
 			continue;
 		}
@@ -162,6 +206,43 @@ bool ParseInputScript(const std::string& text, std::vector<InputStep>& out_steps
 	return true;
 }
 
+namespace {
+
+/**
+ * Sends a `fire:` or `set:` step to a machine: `#id` names it, and with no id the first machine in the
+ * document takes it, which is the only one in most test documents.
+ */
+void PokeMachine(App& app, const InputStep& step, Diagnostics& diagnostics)
+{
+	std::string rest = step.argument;
+	std::string key;
+	if (!rest.empty() && rest[0] == '#')
+	{
+		const size_t space = rest.find(' ');
+		key = rest.substr(1, space == std::string::npos ? std::string::npos : space - 1);
+		rest = space == std::string::npos ? std::string() : Trim(rest.substr(space));
+	}
+	else if (const std::vector<Folio::Machine::FReport> machines = app.GetMachines().Describe(); !machines.empty())
+	{
+		key = machines.front().Key;
+	}
+
+	bool done = false;
+	if (step.kind == InputStep::Kind::Fire)
+	{
+		done = app.GetMachines().Fire(key, rest);
+	}
+	else
+	{
+		const size_t equals = rest.find('=');
+		done = equals != std::string::npos && app.GetMachines().SetInput(key, rest.substr(0, equals), rest.substr(equals + 1));
+	}
+	if (!done)
+		diagnostics.Report(Severity::Warning, "W-MACHINE-POKE", "'" + step.token + "' reached no machine input");
+}
+
+} // namespace
+
 std::vector<FocusReport> RunInputScript(App& app, const std::vector<InputStep>& steps, const std::string& shot_directory,
 	Diagnostics& diagnostics)
 {
@@ -199,6 +280,7 @@ std::vector<FocusReport> RunInputScript(App& app, const std::vector<InputStep>& 
 		initial.focus = ComputeElementPath(focused);
 		initial.description = DescribeElement(focused);
 		initial.screenshot = capture(0, "initial");
+		initial.machines = app.MachineStates();
 		reports.push_back(initial);
 
 		if (!focused || focused == document)
@@ -226,11 +308,20 @@ std::vector<FocusReport> RunInputScript(App& app, const std::vector<InputStep>& 
 			break;
 
 		case InputStep::Kind::Click:
-			if (Rml::Element* target = document->QuerySelector(step.argument))
+		{
+			// click:<selector>@<f> clicks a fraction f of the way across the element rather than at its centre.
+			std::string selector = step.argument;
+			float across = 0.5f;
+			if (const size_t at = selector.rfind('@'); at != std::string::npos)
+			{
+				across = (float)std::atof(selector.c_str() + at + 1);
+				selector.resize(at);
+			}
+			if (Rml::Element* target = document->QuerySelector(selector))
 			{
 				const Rml::Vector2f offset = target->GetAbsoluteOffset(Rml::BoxArea::Border);
 				const Rml::Vector2f size = target->GetBox().GetSize(Rml::BoxArea::Border);
-				const Rml::Vector2i centre((int)(offset.x + size.x * 0.5f), (int)(offset.y + size.y * 0.5f));
+				const Rml::Vector2i centre((int)(offset.x + size.x * across), (int)(offset.y + size.y * 0.5f));
 				context->ProcessMouseMove(centre.x, centre.y, 0);
 				context->ProcessMouseButtonDown(0, 0);
 				context->Update();
@@ -240,8 +331,17 @@ std::vector<FocusReport> RunInputScript(App& app, const std::vector<InputStep>& 
 			{
 				diagnostics.Report(Severity::Warning, "W-NAV-NOTARGET", "no element matches '" + step.argument + "'");
 			}
+		}
 			break;
 
+		case InputStep::Kind::Fire:
+		case InputStep::Kind::Set:
+			PokeMachine(app, step, diagnostics);
+			break;
+
+		case InputStep::Kind::Data: app.AssignData(step.argument); break;
+		case InputStep::Kind::Hide: document->Hide(); break;
+		case InputStep::Kind::Show: document->Show(); break;
 		case InputStep::Kind::Wait: break;
 		}
 
@@ -253,8 +353,10 @@ std::vector<FocusReport> RunInputScript(App& app, const std::vector<InputStep>& 
 		report.step = index;
 		report.token = step.token;
 		report.focus = ComputeElementPath(after);
-		report.description = DescribeElement(after);
+		report.description = DescribeElement(after) + DescribeTextField(after);
 		report.screenshot = capture(index, step.token);
+		report.machines = app.MachineStates();
+		report.next_update = context->GetNextUpdateDelay();
 		reports.push_back(report);
 
 		// A directional key that leaves focus where it was is exactly the failure a static
@@ -277,6 +379,8 @@ std::vector<FocusReport> RunInputScript(App& app, const std::vector<InputStep>& 
 		for (const FocusReport& report : reports)
 		{
 			sequence << "step=" << report.step << " key=" << report.token << " focus=" << report.description;
+			if (!report.machines.empty())
+				sequence << " machines=" << report.machines;
 			if (!report.screenshot.empty())
 				sequence << " shot=" << report.screenshot;
 			sequence << "\n";

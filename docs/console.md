@@ -36,6 +36,7 @@ Everything Folio adds to the console. All of it is compiled out of Shipping, or 
 | `folio.Nav.Bind <key> <action>` | Binds a key at runtime. Actions: `Up`, `Down`, `Left`, `Right`, `Confirm`, `Back`, `NextTab`, `PreviousTab`, or `None` to unbind. |
 | `folio.Nav.Bindings` | What every action currently answers to. |
 | `folio.Nav.ResetBindings` | Back to the built-in schemes. |
+| `folio.HidePrompts [0\|1]` | Puts the `folio-no-prompts` class on every document's body, so a stylesheet can hide its input prompts, for example when recording footage. |
 | `folio.NavTest [document\|off]` | Opens a boxed document with keyboard focus, so arrows, WASD, IJKL and the pad can be tried by hand. |
 
 A binding wins over the built-in schemes and ignores the `folio.Nav.*` switches. See **[input and navigation](input_and_navigation.md)**.
@@ -59,6 +60,12 @@ See **[documents in the world](world_documents.md)**.
 | `stat Folio` | What the UI costs per frame. Start here. |
 | `folio.Invalidation` | Whether the skip-if-unchanged path is on. Turn it off to tell whether a bug is the invalidation or the document. |
 | `folio.Invalidation.Trace` | Why a document is not idling. A screen that never settles is usually one element still transitioning something invisible. |
+| `folio.UpdateOffGameThread` | `1` updates every screen and marker on a worker thread, a frame behind, and `0` updates them all on the game thread. `-1` uses each widget's and marker's **Update Thread** and the project setting. See [updating off the game thread](performance_profiling.md#update-screens-off-the-game-thread). |
+| `folio.Layout.Cache` | Whether layout reuses the result of a part of a document that has not changed. It is on by default. Turn it off to tell whether something placed wrongly is the cache. |
+| `folio.Layout.CacheVerify` | Lays out every pass a second time without the layout cache and logs an error for any element that lands differently. Doubles the cost of layout. |
+| `folio.Paint.Replay` | Whether a document that has not updated hands Slate its last paint again instead of drawing it. It is on by default. Turn it off to tell whether a stale frame is the replay. |
+| `folio.Paint.SingleElement` | On by default. Each screen document, and all the markers together, are recorded and drawn on the render thread as one Slate element. `0` draws them through one Slate element per draw, which costs more on the game thread and far more on the render thread and GPU. A document that uses a filter, backdrop-filter or mask-image draws per draw anyway, as do a rotated widget and an HDR output. |
+| `folio.Trace.RmlUi` | Shows RmlUi's own zones in Insights: data views, style, layout and render. Some open once per element, so leave it off when timing anything. |
 | `folio.Layers.Cache` | Whether a layer whose content has not changed reuses its picture from an earlier frame. On by default; turn it off to tell whether a stale effect is the cache. |
 | `folio.Layers.CacheStats` | Logs how many layers were drawn and how many reused since the last call. |
 | `folio.Layers.HalfFloat [0\|1\|2]` | Which layers are 16-bit float rather than 8-bit: none, all, or (the default) those carrying a glow, drop shadow or shader filter. 8 bits band in a soft, dark gradient; float costs twice the memory. |
@@ -100,6 +107,8 @@ The engine's counterparts to `uipreview`'s flags, so both renderers can be asked
 |---|---|
 | `folio.Bake <document> <selector> <out.png> [w] [h] [downscale]` | Renders one element alone, on nothing, cropped to its box, as a PNG with alpha, so an effect costing a render target every frame becomes a texture. Only this renderer draws `box-shadow`, `filter`, `backdrop-filter` and `mask-image` as the game does. `downscale` renders at [w]x[h] and writes a fraction of that, for a soft full-screen wash. |
 | `folio.Surface.Shot <document> <out.png> [w] [h]` | Renders a document the way a surface does and writes a PNG: the document alone on a transparent ground. |
+| `folio.Screen.Shot <document> <out.png> [dp] [frames]` | Draws a document on the game viewport over black, as a screen document draws, and writes what reached the backbuffer. The picture is the viewport's size, so launch with `-resx` and `-resy`. Shots queue and run one after another. |
+| `folio.Screen.QuitWhenDone` | Quits once every queued `folio.Screen.Shot` is written, so `-ExecCmds` can end a run with it. |
 | `folio.Metrics.Report <document> <out.json> [w] [h] [dp]` | The same report `uipreview --metrics-report` writes, so where text landed can be diffed between renderers. |
 
 ## Gates

@@ -1,11 +1,13 @@
 #include "SFolioCanvas.h"
 
 #include "FolioAccessibility.h"
+#include "FolioAsyncUpdate.h"
 #include "FolioDocumentPath.h"
 #include "FolioInsights.h"
 
 #include "FolioModule.h"
 #include "FolioRenderInterface.h"
+#include "FolioScreenElement.h"
 #include "FolioInvalidation.h"
 #include "FolioResolveShader.h"
 #include "FolioInput.h"
@@ -22,6 +24,7 @@
 #include "Framework/Application/SlateUser.h"
 #include "GameFramework/InputSettings.h"
 #include "ProfilingDebugging/CpuProfilerTrace.h"
+#include "UObject/Package.h"
 
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
@@ -33,9 +36,20 @@ struct FFolioRetainedText
 	TArray<FFolioRenderInterface::FDeferredField> Runs;
 };
 
+struct FFolioPaintCache
+{
+	FFolioRenderInterface::FPaintRecord Record;
+};
+
 namespace
 {
 	TArray<SFolioCanvas*> LiveCanvases;
+
+	TAutoConsoleVariable<bool> CVarPaintReplay(
+		TEXT("folio.Paint.Replay"), true,
+		TEXT("Hand an unchanged document's last paint to Slate again instead of drawing it. Off draws every "
+			"document every frame Slate paints it, which is what to compare against if one shows a stale frame."),
+		ECVF_Default);
 
 	TAutoConsoleVariable<int32> CVarNativeText(
 		TEXT("folio.Supersample.NativeText"), 1,
@@ -91,6 +105,7 @@ void SFolioCanvas::Construct(const FArguments& InArgs)
 	SetScale(InArgs._ScaleFollow, InArgs._Scale, InArgs._MinScale, InArgs._MaxScale);
 
 	SetSupersample(InArgs._Supersample);
+	UpdateThread = InArgs._UpdateThread;
 
 	// A player who swaps between the pad and the keyboard expects the document to be ready for
 	// whichever they just picked up, without a press that only serves to wake it.
@@ -461,6 +476,8 @@ void SFolioCanvas::UpdateContextSize(const FGeometry& AllottedGeometry)
 
 void SFolioCanvas::Tick(const FGeometry& AllottedGeometry, const double InCurrentTime, const float InDeltaTime)
 {
+	TRACE_CPUPROFILER_EVENT_SCOPE(Folio_CanvasTick);
+
 	SPanel::Tick(AllottedGeometry, InCurrentTime, InDeltaTime);
 
 	FOLIO_RML_SCOPE();
@@ -512,8 +529,28 @@ void SFolioCanvas::Tick(const FGeometry& AllottedGeometry, const double InCurren
 	// the document's geometry, so keeping it a screen pixel wide is what makes the geometry identical
 	// however densely it is rasterised - and it is what stops supersampling ever looking harder than
 	// not supersampling, since the samples then add to the skirt rather than replacing it.
-	const bool bUpdated = Host.Update(InDeltaTime, ScaleFor(AllottedGeometry),
-		RenderScale * ContextToLocal(AllottedGeometry));
+	const float DpRatio = ScaleFor(AllottedGeometry);
+	const float DocumentRenderScale = RenderScale * ContextToLocal(AllottedGeometry);
+
+	// Off the game thread, the update this tick draws ran on the worker during the world tick, and this
+	// frame's is asked for to run during the next. Not until the document has laid out once, so it never
+	// opens on a blank frame.
+	bool bUpdated;
+	if (bGameThread && Folio::Async::UsesWorker(UpdateThread) && Host.IsLaidOut())
+	{
+		bUpdated = Host.TakeRequestedUpdate();
+		Host.RequestUpdate(InDeltaTime, DpRatio, DocumentRenderScale);
+		Folio::Async::NoteRequest();
+
+		if (bUpdated)
+		{
+			Invalidate(EInvalidateWidgetReason::Paint);
+		}
+	}
+	else
+	{
+		bUpdated = Host.Update(InDeltaTime, DpRatio, DocumentRenderScale);
+	}
 
 	// An update RmlUi asked for itself (smooth scrolling, an animation, the caret) changes what is drawn without going
 	// through MarkDirty, so inside an invalidation root its paint has to be asked for here or the frame shows the old
@@ -900,11 +937,41 @@ int32 SFolioCanvas::OnPaint(const FPaintArgs& Args, const FGeometry& AllottedGeo
 	NativeTextRuns = 0;
 	bSurfaceValid = false;
 
-	Renderer->BeginFrame(OutDrawElements, Paint, LayerId, ContextSize);
-	Renderer->TakeAnimatedFilterDrawn();
-	Context->Render();
-	bFilterAnimating = Renderer->TakeAnimatedFilterDrawn();
-	Renderer->EndFrame();
+	if (!PaintCache.IsValid())
+	{
+		PaintCache = MakeShared<FFolioPaintCache>();
+	}
+
+	if (bGameThread && Folio::IsSingleElementEnabled()
+		&& PaintSingleElement(Paint, CullingRect, OutDrawElements, LayerId, ContextSize))
+	{
+		PaintAccessibility(Args, AllottedGeometry, CullingRect, OutDrawElements, LayerId, InWidgetStyle, bParentEnabled);
+		return LayerId;
+	}
+
+	// Slate paints every frame unless global invalidation is on, while the document only changes when it
+	// updates. In between, the last paint is the picture, so it goes to Slate again as it was.
+	const uint64 Revision = Host.GetRenderRevision();
+	const bool bReplay = bGameThread && CVarPaintReplay.GetValueOnGameThread() && Folio::InvalidationEnabled()
+		&& !bFilterAnimating && Renderer->CanReplay(PaintCache->Record, Revision, Paint, ContextSize, 1.0f);
+
+	int32 Highest;
+	if (bReplay)
+	{
+		Highest = Renderer->ReplayPaint(PaintCache->Record, OutDrawElements, LayerId);
+	}
+	else
+	{
+		Renderer->BeginFrame(OutDrawElements, Paint, LayerId, ContextSize);
+		const bool bSettling = PaintCache->Record.LastPaintRevision == Revision;
+		Renderer->RecordPaint(bGameThread && bSettling ? &PaintCache->Record : nullptr, Revision);
+		Renderer->TakeAnimatedFilterDrawn();
+		Context->Render();
+		bFilterAnimating = Renderer->TakeAnimatedFilterDrawn();
+		Renderer->EndFrame();
+		Highest = Renderer->GetMaxLayerId();
+	}
+	PaintCache->Record.LastPaintRevision = Revision;
 
 	if (bGameThread)
 	{
@@ -912,7 +979,88 @@ int32 SFolioCanvas::OnPaint(const FPaintArgs& Args, const FGeometry& AllottedGeo
 			bParentEnabled);
 	}
 
-	return FMath::Max(LayerId, Renderer->GetMaxLayerId());
+	return FMath::Max(LayerId, Highest);
+}
+
+namespace
+{
+	bool IsSameScreenTransform(const FSlateRenderTransform& Left, const FSlateRenderTransform& Right)
+	{
+		float A0, A1, A2, A3, B0, B1, B2, B3;
+		Left.GetMatrix().GetMatrix(A0, A1, A2, A3);
+		Right.GetMatrix().GetMatrix(B0, B1, B2, B3);
+		return A0 == B0 && A1 == B1 && A2 == B2 && A3 == B3 && Left.GetTranslation() == Right.GetTranslation();
+	}
+}
+
+bool SFolioCanvas::PaintSingleElement(const FGeometry& Paint, const FSlateRect& CullingRect,
+	FSlateWindowElementList& OutDrawElements, const int32 LayerId, const FIntPoint InContextSize) const
+{
+	TRACE_CPUPROFILER_EVENT_SCOPE(Folio_PaintSingleElement);
+
+	FFolioRenderInterface* Renderer = FFolioModule::Get().GetRenderInterface();
+	Rml::Context* Context = Host.GetContext();
+	if (!Renderer || !Context)
+	{
+		return false;
+	}
+
+	// Scale and translation only: the recorded geometry is placed by a scale and an offset on the render thread.
+	const FSlateRenderTransform& ToWindow = Paint.GetAccumulatedRenderTransform();
+	float A, B, C, D;
+	ToWindow.GetMatrix().GetMatrix(A, B, C, D);
+	if (B != 0.0f || C != 0.0f)
+	{
+		return false;
+	}
+
+	const void* Document = Host.GetDocument();
+	if (Document && Document == ScreenUnsupportedDocument)
+	{
+		return false;
+	}
+
+	const uint64 Revision = Host.GetRenderRevision();
+	const bool bReuse = ScreenElement.IsValid() && CVarPaintReplay.GetValueOnGameThread() && Folio::InvalidationEnabled()
+		&& !bFilterAnimating && ScreenRevision == Revision && ScreenSize == InContextSize && ScreenClip == CullingRect
+		&& IsSameScreenTransform(ScreenTransform, ToWindow);
+	if (!bReuse)
+	{
+		FFolioDrawList List;
+		List.SetDecodeSrgb(false);
+		List.Recycle(Folio::TakeRecycledDraws());
+		Renderer->BeginRecording(List, InContextSize, /*bQuiet*/ true);
+		Renderer->TakeAnimatedFilterDrawn();
+		Context->Render();
+		bFilterAnimating = Renderer->TakeAnimatedFilterDrawn();
+		const bool bLossy = Renderer->WasRecordingLossy();
+		Renderer->EndFrame();
+
+		// A box-shadow renders its texture through a layer the first time it is drawn, which the per-draw path
+		// does, so a lossy recording is tried again. A document lossy every time keeps the per-draw path.
+		if (bLossy)
+		{
+			if (++ScreenLossyCount >= 3)
+			{
+				ScreenUnsupportedDocument = Document;
+			}
+			ScreenElement.Reset();
+			return false;
+		}
+		ScreenLossyCount = 0;
+
+		ScreenElement = MakeShared<Folio::FScreenElement, ESPMode::ThreadSafe>(
+			TArray<Folio::FScreenDrawsPtr>{ MakeShared<TArray<FFolioDraw>, ESPMode::ThreadSafe>(MoveTemp(List.GetDraws())) },
+			FVector2f(A, D), FVector2f(ToWindow.GetTranslation()), CullingRect);
+		ScreenRevision = Revision;
+		ScreenSize = InContextSize;
+		ScreenClip = CullingRect;
+		ScreenTransform = ToWindow;
+	}
+
+	Folio::HoldScreenElement(StaticCastSharedPtr<Folio::FScreenElement>(ScreenElement));
+	FSlateDrawElement::MakeCustom(OutDrawElements, LayerId, ScreenElement);
+	return true;
 }
 
 //
@@ -1141,6 +1289,8 @@ void SFolioCanvas::OnMouseLeave(const FPointerEvent& MouseEvent)
 
 FReply SFolioCanvas::OnKeyDown(const FGeometry& MyGeometry, const FKeyEvent& KeyEvent)
 {
+	TRACE_CPUPROFILER_EVENT_SCOPE(FolioCanvas::OnKeyDown);
+
 	// The console owns the keyboard while it is up, whoever holds focus.
 	if (Folio::IsConsoleOpen())
 	{
@@ -1272,8 +1422,12 @@ FReply SFolioCanvas::OnKeyDown(const FGeometry& MyGeometry, const FKeyEvent& Key
 	if (const Rml::Input::KeyIdentifier Nav = Folio::ToNavigationKey(KeyEvent.GetKey(), Extra);
 		Nav != Rml::Input::KI_UNKNOWN)
 	{
-		// A pad button: released when it comes up (OnKeyUp), so a control can act while it is held.
-		SendNavigation(Nav, Modifiers | Extra, /*bRelease*/ !KeyEvent.GetKey().IsGamepadKey());
+		const bool bHeld = Folio::IsHeldNavigationKey(Nav);
+		SendNavigation(Nav, Modifiers | Extra, !bHeld);
+		if (bHeld)
+		{
+			HeldNavigation.Add(KeyEvent.GetKey(), Nav);
+		}
 		return FReply::Handled();
 	}
 
@@ -1388,6 +1542,8 @@ FCursorReply SFolioCanvas::OnCursorQuery(const FGeometry& MyGeometry, const FPoi
 
 FReply SFolioCanvas::OnFocusReceived(const FGeometry& MyGeometry, const FFocusEvent& FocusEvent)
 {
+	FOLIO_RML_SCOPE();
+
 	MarkDirty(TEXT("focus received"));
 	FocusFirstElement();
 
@@ -1602,11 +1758,17 @@ void SFolioCanvas::OnFocusLost(const FFocusEvent& FocusEvent)
 
 	// A stick held while focus moves elsewhere would otherwise keep repeating into this document.
 	Analog.Reset();
+
+	// The release goes to whoever has focus now. Dropped rather than sent: a click the player never finished
+	// is not one to make for them.
+	HeldNavigation.Reset();
 	SPanel::OnFocusLost(FocusEvent);
 }
 
 bool SFolioCanvas::SendNavigation(const Rml::Input::KeyIdentifier Key, const int32 Modifiers, const bool bRelease)
 {
+	TRACE_CPUPROFILER_EVENT_SCOPE(FolioCanvas::SendNavigation);
+
 	Rml::Context* Context = Host.GetContext();
 	if (!Context)
 	{
@@ -1679,6 +1841,8 @@ void SFolioCanvas::NoteDevice(const Folio::EInputDevice Device)
 
 FReply SFolioCanvas::OnKeyUp(const FGeometry& MyGeometry, const FKeyEvent& KeyEvent)
 {
+	TRACE_CPUPROFILER_EVENT_SCOPE(FolioCanvas::OnKeyUp);
+
 	// The console owns the keyboard while it is up, whoever holds focus.
 	if (Folio::IsConsoleOpen())
 	{
@@ -1710,19 +1874,16 @@ FReply SFolioCanvas::OnKeyUp(const FGeometry& MyGeometry, const FKeyEvent& KeyEv
 		return FReply::Handled();
 	}
 
-	const Rml::Input::KeyIdentifier Key = Folio::ToRmlKey(KeyEvent.GetKey());
-	if (Context && Key == Rml::Input::KI_UNKNOWN && !GameKeys.Contains(KeyEvent.GetKey()))
+	if (Rml::Input::KeyIdentifier Held; HeldNavigation.RemoveAndCopyValue(KeyEvent.GetKey(), Held))
 	{
-		// A pad button arrived as the navigation key it stands for (OnKeyDown, SendNavigation without the release), so
-		// it is released as that key when it comes up. A control that acts while it is held (hold to confirm) needs to
-		// know when the player lets go.
-		int32 Extra = 0;
-		if (const Rml::Input::KeyIdentifier Nav = Folio::ToNavigationKey(KeyEvent.GetKey(), Extra); Nav != Rml::Input::KI_UNKNOWN)
+		if (Context)
 		{
-			Context->ProcessKeyUp(Nav, Folio::ToRmlModifiers(KeyEvent.GetModifierKeys()) | Extra);
-			return FReply::Handled();
+			Context->ProcessKeyUp(Held, Folio::ToRmlModifiers(KeyEvent.GetModifierKeys()));
 		}
+		return FReply::Handled();
 	}
+
+	const Rml::Input::KeyIdentifier Key = Folio::ToRmlKey(KeyEvent.GetKey());
 	if (!Context || Key == Rml::Input::KI_UNKNOWN)
 	{
 		// Paired with the press: a release reaching the game after its press did not leaves

@@ -13,12 +13,31 @@
 #include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/PropertyDictionary.h>
 #include <RmlUi/Core/StyleSheetSpecification.h>
+#include <RmlUi/Core/Transform.h>
+#include <RmlUi/Core/TransformPrimitive.h>
 
+#include "Async/Async.h"
 #include "Blueprint/SlateBlueprintLibrary.h"
 #include "Framework/Application/SlateApplication.h"
 #include "Widgets/SNullWidget.h"
 
 #define LOCTEXT_NAMESPACE "Folio"
+
+namespace
+{
+	template <typename FunctionType>
+	void RunOnGameThread(FunctionType&& Function)
+	{
+		if (IsInGameThread())
+		{
+			Function();
+		}
+		else
+		{
+			AsyncTask(ENamedThreads::GameThread, MoveTemp(Function));
+		}
+	}
+}
 
 TSharedRef<SWidget> UFolioWidget::RebuildWidget()
 {
@@ -48,7 +67,8 @@ TSharedRef<SWidget> UFolioWidget::RebuildWidget()
 		.MaxScale(MaxScale)
 		.Supersample(Supersample)
 		.SizeToContent(bSizeToContent)
-		.MaxContentWidth(MaxContentWidth);
+		.MaxContentWidth(MaxContentWidth)
+		.UpdateThread(UpdateThread);
 
 	// Once a canvas exists there is something to filter against. Dropped in ReleaseSlateResources,
 	// which is also where the canvas goes.
@@ -59,6 +79,29 @@ TSharedRef<SWidget> UFolioWidget::RebuildWidget()
 
 	Canvas->OnBack.BindWeakLambda(this, [this] { OnBack.Broadcast(); });
 	Canvas->OnUnclaimedKey.BindWeakLambda(this, [this](const FKey Key) { OnUnclaimedKey.Broadcast(Key); });
+
+	TWeakObjectPtr<UFolioWidget> WeakThis(this);
+	// Both can fire from a worker-thread update, and Blueprint delegates belong on the game thread.
+	Canvas->GetHost().OnMachineStateChanged = [WeakThis](const FString& Machine, const FString& From, const FString& To)
+	{
+		RunOnGameThread([WeakThis, Machine, From, To]
+		{
+			if (UFolioWidget* Widget = WeakThis.Get())
+			{
+				Widget->OnMachineStateChanged.Broadcast(Machine, From, To);
+			}
+		});
+	};
+	Canvas->GetHost().OnDocumentHidden = [WeakThis]
+	{
+		RunOnGameThread([WeakThis]
+		{
+			if (UFolioWidget* Widget = WeakThis.Get())
+			{
+				Widget->HandleDocumentHidden();
+			}
+		});
+	};
 
 	for (const FKey& Key : ClaimedKeys)
 	{
@@ -304,6 +347,65 @@ bool UFolioWidget::SetElementProperty(const FString& ElementId, const FString& P
 	return true;
 }
 
+bool UFolioWidget::SetMachineBool(const FString& Machine, const FString& Input, const bool bValue)
+{
+	return Canvas.IsValid() && Canvas->GetHost().SetMachineInput(Machine, Input, bValue ? TEXT("true") : TEXT("false"));
+}
+
+bool UFolioWidget::SetMachineNumber(const FString& Machine, const FString& Input, const float Value)
+{
+	return Canvas.IsValid() && Canvas->GetHost().SetMachineInput(Machine, Input, FString::SanitizeFloat(Value));
+}
+
+bool UFolioWidget::SetMachineEnum(const FString& Machine, const FString& Input, const FString& Value)
+{
+	return Canvas.IsValid() && Canvas->GetHost().SetMachineInput(Machine, Input, Value);
+}
+
+bool UFolioWidget::FireMachineTrigger(const FString& Machine, const FString& Trigger)
+{
+	return Canvas.IsValid() && Canvas->GetHost().FireMachineTrigger(Machine, Trigger);
+}
+
+void UFolioWidget::HideDocument(const bool bRemoveWhenHidden)
+{
+	TRACE_CPUPROFILER_EVENT_SCOPE(FolioWidget::HideDocument);
+
+	bRemoveWhenDocumentHidden = bRemoveWhenHidden;
+	if (Canvas.IsValid())
+	{
+		Canvas->GetHost().HideDocument();
+	}
+	else if (bRemoveWhenHidden)
+	{
+		RemoveFromParent();
+	}
+}
+
+void UFolioWidget::ShowDocument()
+{
+	bRemoveWhenDocumentHidden = false;
+	if (Canvas.IsValid())
+	{
+		Canvas->GetHost().ShowDocument();
+	}
+}
+
+void UFolioWidget::HandleDocumentHidden()
+{
+	OnDocumentHidden.Broadcast();
+	if (bRemoveWhenDocumentHidden)
+	{
+		bRemoveWhenDocumentHidden = false;
+		RemoveFromParent();
+	}
+}
+
+FString UFolioWidget::GetMachineState(const FString& Machine) const
+{
+	return Canvas.IsValid() ? Canvas->GetHost().GetMachineState(Machine) : FString();
+}
+
 Rml::Element* UFolioWidget::ResolveElement(const FString& ElementId) const
 {
 	if (!Canvas.IsValid())
@@ -317,6 +419,8 @@ Rml::Element* UFolioWidget::ResolveElement(const FString& ElementId) const
 
 bool UFolioWidget::SetElementMarkup(const FString& ElementId, const FString& Markup)
 {
+	FOLIO_RML_SCOPE();
+
 	Folio::Text::FElementRichText* Text = Folio::Text::AsRichText(ResolveElement(ElementId));
 	if (!Text)
 	{
@@ -333,8 +437,59 @@ bool UFolioWidget::SetElementMarkup(const FString& ElementId, const FString& Mar
 	return true;
 }
 
+struct FFolioResolvedElements
+{
+	TMap<FString, Rml::ObserverPtr<Rml::Element>> ById;
+	const Rml::ElementDocument* Document = nullptr;
+};
+
+bool UFolioWidget::SetElementTransform(const FString& ElementId, const FVector2D ElementTranslation, const FVector2D ElementScale,
+	const bool bTranslationInPercent)
+{
+	TRACE_CPUPROFILER_EVENT_SCOPE(Folio_SetElementTransform);
+	FOLIO_RML_SCOPE();
+
+	Rml::ElementDocument* Document = Canvas.IsValid() ? Canvas->GetDocument() : nullptr;
+	if (!Document)
+	{
+		return false;
+	}
+
+	if (!ResolvedElements.IsValid())
+	{
+		ResolvedElements = MakeShared<FFolioResolvedElements>();
+	}
+	if (ResolvedElements->Document != Document)
+	{
+		ResolvedElements->ById.Reset();
+		ResolvedElements->Document = Document;
+	}
+
+	Rml::ObserverPtr<Rml::Element>& Cached = ResolvedElements->ById.FindOrAdd(ElementId);
+	if (!Cached)
+	{
+		Rml::Element* Found = Document->GetElementById(Folio::ToRmlString(ElementId));
+		if (!Found)
+		{
+			ResolvedElements->ById.Remove(ElementId);
+			return false;
+		}
+		Cached = Found->GetObserverPtr();
+	}
+
+	const Rml::Unit Unit = bTranslationInPercent ? Rml::Unit::PERCENT : Rml::Unit::PX;
+	Cached->SetProperty(Rml::PropertyId::Transform, Rml::Transform::MakeProperty({
+		Rml::Transforms::Translate2D(float(ElementTranslation.X), float(ElementTranslation.Y), Unit),
+		Rml::Transforms::Scale2D(float(ElementScale.X), float(ElementScale.Y)) }));
+
+	Canvas->MarkDirty(TEXT("element transform"));
+	return true;
+}
+
 bool UFolioWidget::SkipElementReveal(const FString& ElementId)
 {
+	FOLIO_RML_SCOPE();
+
 	Folio::Text::FElementRichText* Text = Folio::Text::AsRichText(ResolveElement(ElementId));
 	if (!Text)
 	{
@@ -348,12 +503,16 @@ bool UFolioWidget::SkipElementReveal(const FString& ElementId)
 
 bool UFolioWidget::IsElementRevealing(const FString& ElementId) const
 {
+	FOLIO_RML_SCOPE();
+
 	const Folio::Text::FElementRichText* Text = Folio::Text::AsRichText(ResolveElement(ElementId));
 	return Text != nullptr && Text->IsRevealing();
 }
 
 float UFolioWidget::GetElementRevealDuration(const FString& ElementId) const
 {
+	FOLIO_RML_SCOPE();
+
 	const Folio::Text::FElementRichText* Text = Folio::Text::AsRichText(ResolveElement(ElementId));
 	return Text ? Text->GetDuration() : 0.f;
 }
@@ -393,11 +552,24 @@ void UFolioWidget::ApplyScale()
 	{
 		Canvas->SetScale(ScaleFollow, Scale, MinScale, MaxScale);
 		Canvas->SetSupersample(Supersample);
+		Canvas->SetUpdateThread(UpdateThread);
+	}
+}
+
+void UFolioWidget::SetUpdateThread(const EFolioUpdateThread InUpdateThread)
+{
+	UpdateThread = InUpdateThread;
+
+	if (Canvas.IsValid())
+	{
+		Canvas->SetUpdateThread(InUpdateThread);
 	}
 }
 
 void UFolioWidget::SetInteractive(const bool bInInteractive)
 {
+	FOLIO_RML_SCOPE();
+
 	bInteractive = bInInteractive;
 
 	if (Canvas.IsValid())
@@ -459,6 +631,8 @@ void UFolioWidget::SetSizeToContent(const bool bInSizeToContent, const float InM
 
 bool UFolioWidget::GetElementRect(const FString& ElementId, FVector2D& TopLeft, FVector2D& RectSize) const
 {
+	FOLIO_RML_SCOPE();
+
 	TopLeft = FVector2D::ZeroVector;
 	RectSize = FVector2D::ZeroVector;
 

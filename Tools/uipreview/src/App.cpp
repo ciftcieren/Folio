@@ -7,6 +7,7 @@
 #include "ElementPath.h"
 #include "FileInterface.h"
 #include "FileWatcher.h"
+#include "FlashCheck.h"
 #include "InputScript.h"
 #include "Localization.h"
 #include "MissingAssets.h"
@@ -29,9 +30,11 @@
 #include "FolioCore/FolioFilters.h"
 #include "FolioCore/FolioFontEffects.h"
 #include "FolioCore/FolioFontEngine.h"
+#include "FolioCore/FolioRegistration.h"
 #include "FolioCore/FolioInputState.h"
 #include "FolioCore/FolioTerms.h"
 #include "FolioCore/FolioTextElement.h"
+#include "FolioCore/FolioTrace.h"
 
 #include <RmlUi/Core.h>
 #include <RmlUi/Debugger.h>
@@ -39,6 +42,8 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cmath>
+#include <cstdlib>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -79,15 +84,7 @@ App::~App()
 	if (render_interface)
 		render_interface->ReleaseImages();
 
-	// RmlUi holds raw pointers to the instancers, so they only go once it has shut down.
-	Folio::ReleaseFolioFontEffects();
-	Folio::ReleaseFolioDecorators();
-	Folio::ReleaseFolioLineGraph();
-	Folio::ReleaseFolioPath();
-	Folio::ReleaseFolioScale();
-	Folio::ReleaseFolioFlipbook();
-	Folio::ReleaseFolioFilters();
-	Folio::Text::ReleaseFolioText();
+	Folio::ReleaseCore();
 
 	// Before the backend, which owns the render interface the atlases release their pages
 	// through. Left to member order the engine would outlive its own sink and read a freed
@@ -175,6 +172,7 @@ bool App::Initialise()
 		backend_options,
 		[this]() {
 			auto owned = Rml::MakeUnique<PreviewRenderInterface>(diagnostics, missing_assets);
+			owned->SetSlateColour(!options.after_tonemap);
 			render_interface = owned.get();
 			return Rml::UniquePtr<RenderInterface_GL3>(std::move(owned));
 		},
@@ -224,6 +222,12 @@ bool App::Initialise()
 	render_interface->SetMsdfSharpen(options.msdf_sharpen);
 	font_engine = std::make_unique<Folio::FFolioFontEngine>(*render_interface, msdf_params);
 	font_engine->SetComplexShaping(options.complex_shaping);
+	if (options.hint_below >= 0.0f)
+		font_engine->SetHintingThreshold(options.hint_below);
+
+	Rml::SetLayoutCacheEnabled(options.layout_cache);
+	// The environment variable turns the check on for every run of a harness that cannot pass flags through.
+	Rml::SetLayoutCacheVerify(options.layout_cache_check || std::getenv("UIPREVIEW_LAYOUT_CACHE_CHECK") != nullptr);
 
 	if (options.font_cache)
 	{
@@ -239,17 +243,7 @@ bool App::Initialise()
 	}
 	rml_initialised = true;
 
-	// After Initialise, because registering over a name replaces an instancer the factory only
-	// creates during it. Markup is unchanged; the effects stop being baked into glyph textures and
-	// start being resolved from the field.
-	Folio::RegisterFolioFontEffects();
-	Folio::RegisterFolioFilters();
-	Folio::RegisterFolioDecorators();
-	Folio::RegisterFolioLineGraph();
-	Folio::RegisterFolioPath();
-	Folio::RegisterFolioScale();
-	Folio::RegisterFolioFlipbook();
-	Folio::Text::RegisterFolioText();
+	Folio::RegisterCore();
 
 	context = Rml::CreateContext("main", Rml::Vector2i(framebuffer_width, framebuffer_height));
 
@@ -662,6 +656,8 @@ bool App::LoadFonts()
 
 bool App::LoadDocumentFromDisk()
 {
+	FOLIO_TRACE_SCOPE("uipreview/LoadDocument");
+
 	document = context->LoadDocument(document_path);
 	if (!document)
 	{
@@ -670,6 +666,10 @@ bool App::LoadDocumentFromDisk()
 	}
 	document->Show();
 	behaviours.Attach(document);
+	machines.OnAnnounce = [this](const std::string& text, bool assertive) {
+		diagnostics.Report(Severity::Info, "I-MACHINE-ANNOUNCE", std::string(assertive ? "assertive: " : "") + text);
+	};
+	machines.Attach(document);
 	ApplyInputClasses();
 	context->Update();
 	localizer.ApplyToDocument(document, options.strict);
@@ -764,13 +764,32 @@ void App::WriteAssetsWanted()
 		diagnostics.Report(Severity::Warning, "W-ASSETS-WRITE", "could not update ASSETS_WANTED.md: " + error);
 }
 
+void App::UpdateContext()
+{
+	FOLIO_TRACE_SCOPE("uipreview/Update");
+
+	context->Update();
+	machines.Tick();
+}
+
+std::string App::MachineStates() const
+{
+	std::string out;
+	for (const Folio::Machine::FReport& report : machines.Describe())
+		out += (out.empty() ? "" : ",") + report.Key + "=" + report.State;
+	return out;
+}
+
 void App::RenderFrame()
 {
 	system_interface->AdvanceTime(options.dt_ms / 1000.0);
-	context->Update();
+	UpdateContext();
 	behaviours.UpdateScrollState();
 	Backend::BeginFrame();
-	context->Render();
+	{
+		FOLIO_TRACE_SCOPE("uipreview/Render");
+		context->Render();
+	}
 	KeepAnimatedFiltersDrawing();
 	Backend::EndFrame();
 }
@@ -785,7 +804,7 @@ void App::KeepAnimatedFiltersDrawing()
 void App::Advance(double time_seconds)
 {
 	system_interface->SetTime(time_seconds);
-	context->Update();
+	UpdateContext();
 	behaviours.UpdateScrollState();
 }
 
@@ -950,6 +969,34 @@ void App::DumpTree() const
  * the time --frames has run. So this captures from the document's first update instead, and the
  * manifest carries the step so a viewer can put the frames back on a clock.
  */
+bool App::ReadFilmstripData(nlohmann::ordered_json& out)
+{
+	std::ifstream file(options.filmstrip_data);
+	if (!file)
+	{
+		diagnostics.Report(Severity::Error, "E-FILMSTRIP-DATA", "could not open " + options.filmstrip_data);
+		return false;
+	}
+
+	try
+	{
+		file >> out;
+	}
+	catch (const std::exception& e)
+	{
+		diagnostics.Report(Severity::Error, "E-FILMSTRIP-DATA",
+			std::string("could not parse ") + options.filmstrip_data + ": " + e.what());
+		return false;
+	}
+
+	if (!out.is_array())
+	{
+		diagnostics.Report(Severity::Error, "E-FILMSTRIP-DATA", options.filmstrip_data + " is not a JSON array");
+		return false;
+	}
+	return true;
+}
+
 bool App::CaptureFilmstrip()
 {
 	const fs::path directory = options.filmstrip;
@@ -959,24 +1006,83 @@ bool App::CaptureFilmstrip()
 
 	nlohmann::ordered_json manifest;
 	manifest["dt_ms"] = options.dt_ms;
+	manifest["start"] = options.filmstrip_start;
 	manifest["count"] = options.filmstrip_frames;
 	manifest["frames"] = nlohmann::ordered_json::array();
+	nlohmann::ordered_json states = nlohmann::ordered_json::array();
+
+	nlohmann::ordered_json frame_data;
+	if (!options.filmstrip_data.empty() && !ReadFilmstripData(frame_data))
+		return false;
+
+	// The document's authored root size, read once, so a frame's text scale never compounds on the last.
+	float authored_font_dp = 0.0f;
+
+	const auto assign_frame_data = [&](int frame)
+	{
+		if (frame >= static_cast<int>(frame_data.size()) || !frame_data[frame].is_object())
+			return;
+		for (const auto& [name, values] : frame_data[frame].items())
+		{
+			if (name == "@themes" && values.is_object())
+			{
+				for (const auto& [theme, active] : values.items())
+					context->ActivateTheme(theme, active.is_boolean() && active.get<bool>());
+				continue;
+			}
+			if (name == "@text-scale" && values.is_number() && document)
+			{
+				const float dp_ratio = std::max(0.01f, context->GetDensityIndependentPixelRatio());
+				if (authored_font_dp <= 0.0f)
+					authored_font_dp = document->GetComputedValues().font_size() / dp_ratio;
+				document->SetProperty("font-size", std::to_string(authored_font_dp * values.get<float>()) + "dp");
+				continue;
+			}
+			if (data_model.Name() == name)
+			{
+				data_model.AssignValues(values);
+				continue;
+			}
+			const auto found = std::find_if(extra_models.begin(), extra_models.end(),
+				[&name](const std::unique_ptr<JsonDataModel>& model) { return model->Name() == name; });
+			if (found != extra_models.end())
+				(*found)->AssignValues(values);
+			else
+				diagnostics.Report(Severity::Warning, "W-FILMSTRIP-DATA",
+					"frame " + std::to_string(frame) + " sets model '" + name + "', which the document does not mount");
+		}
+	};
+
+	for (int frame = 0; frame < options.filmstrip_start; ++frame)
+	{
+		assign_frame_data(frame);
+		RenderFrame();
+		Backend::SwapBuffers();
+	}
 
 	for (int i = 0; i < options.filmstrip_frames; ++i)
 	{
+		const int frame = options.filmstrip_start + i;
 		char name[32];
-		std::snprintf(name, sizeof(name), "frame-%04d.png", i);
+		std::snprintf(name, sizeof(name), "frame-%05d.png", frame);
 
+		assign_frame_data(frame);
 		RenderFrame();
 		if (!CaptureTo((directory / name).string()))
 			return false;
 
 		manifest["frames"].push_back(name);
+		if (!machines.IsEmpty())
+			states.push_back(MachineStates());
 
 		// The last frame stays unswapped, so whatever RunOneShot captures next is that frame.
 		if (i + 1 < options.filmstrip_frames)
 			Backend::SwapBuffers();
 	}
+
+	// The state each frame was drawn in, so a test can follow a machine through time without reading pixels.
+	if (!states.empty())
+		manifest["machines"] = std::move(states);
 
 	// Written last, so a reader that finds it knows every frame it names is on disk.
 	std::ofstream out(directory / "filmstrip.json");
@@ -993,20 +1099,14 @@ bool App::CaptureFilmstrip()
 
 bool App::CheckFlashing()
 {
-	// WCAG 2.3.1, as a game can honestly apply it: more than three flashes in any one second is a
-	// seizure risk, and a flash is a pair of opposing changes in relative luminance of at least 10%
-	// where the darker of the two is below 0.8.
-	//
-	// Whole-frame average rather than a 10-degree field, which is what the standard actually measures.
-	// That is deliberately the conservative direction for false positives and the risky one for false
-	// negatives: a blinking caret cannot trip it, and a strobe over a quarter of the screen is diluted
-	// by the three quarters that are still. Judge anything near the threshold by eye as well.
+	// WCAG 2.3.1 by area: more than three general or red flashes in any one second, in any region a
+	// quarter of which flashes together. FlashAnalyser holds the definitions.
 	int width = 0;
 	int height = 0;
 	Backend::GetFramebufferSize(width, height);
 
-	std::vector<double> luminance;
-	luminance.reserve((size_t)options.filmstrip_frames);
+	const double frame_seconds = options.dt_ms / 1000.0;
+	FlashAnalyser analyser(width, height, frame_seconds);
 
 	for (int i = 0; i < options.filmstrip_frames; ++i)
 	{
@@ -1020,64 +1120,75 @@ bool App::CheckFlashing()
 			return false;
 		}
 
-		double total = 0.0;
-		size_t counted = 0;
-
-		// Every sixteenth pixel. A flash is a property of the whole frame, and reading four million of
-		// them per frame would make this the slowest check by an order of magnitude.
-		for (size_t p = 0; p + 3 < rgba.size(); p += 4 * 16)
-		{
-			const auto channel = [](unsigned char value) {
-				const double v = value / 255.0;
-				return v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4);
-			};
-
-			total += 0.2126 * channel(rgba[p]) + 0.7152 * channel(rgba[p + 1])
-				+ 0.0722 * channel(rgba[p + 2]);
-			++counted;
-		}
-
-		luminance.push_back(counted > 0 ? total / double(counted) : 0.0);
+		analyser.AddFrame(rgba);
 
 		if (i + 1 < options.filmstrip_frames)
 			Backend::SwapBuffers();
 	}
 
-	// A flash is a pair of opposing changes, so transitions are counted and halved rather than counted
-	// as flashes each.
-	const double frame_seconds = options.dt_ms / 1000.0;
-	const int window = std::max(1, (int)std::lround(1.0 / std::max(0.0001, frame_seconds)));
+	const FlashAnalyser::Finding& general = analyser.General();
+	const FlashAnalyser::Finding& red = analyser.Red();
+	const bool general_fails = general.flashes > 3;
+	const bool red_fails = red.flashes > 3;
 
-	int worst = 0;
-	for (size_t start = 0; start + 1 < luminance.size(); ++start)
+	const auto seconds = [frame_seconds](int frame) {
+		char text[32];
+		std::snprintf(text, sizeof(text), "%.2fs", frame * frame_seconds);
+		return std::string(text);
+	};
+
+	const auto region_json = [](const FlashAnalyser::Finding& finding) {
+		return nlohmann::ordered_json{{"x", finding.x}, {"y", finding.y}, {"width", finding.width},
+			{"height", finding.height}};
+	};
+
+	nlohmann::ordered_json data{
+		{"flashesPerSecond", general.flashes},
+		{"redFlashesPerSecond", red.flashes},
+		{"limit", 3},
+		{"field", {{"width", analyser.RegionWidth()}, {"height", analyser.RegionHeight()}}},
+	};
+
+	if (general_fails || red_fails)
 	{
-		int transitions = 0;
-		for (size_t i = start; i + 1 < luminance.size() && i < start + (size_t)window; ++i)
-		{
-			const double low = std::min(luminance[i], luminance[i + 1]);
-			const double change = std::abs(luminance[i + 1] - luminance[i]);
-			if (change >= 0.1 && low < 0.8)
-				++transitions;
-		}
+		// The red result leads only when it is the one over the limit and the general one is not, since
+		// a red strobe that also changes luminance is reported as both and the general finding says more.
+		const bool lead_red = red_fails && !general_fails;
+		const FlashAnalyser::Finding& lead = lead_red ? red : general;
 
-		worst = std::max(worst, transitions / 2);
-	}
+		data["kind"] = lead_red ? "red" : (red_fails ? "general+red" : "general");
+		data["region"] = region_json(lead);
+		data["fromFrame"] = lead.first_frame;
+		data["toFrame"] = lead.last_frame;
+		data["fromSeconds"] = lead.first_frame * frame_seconds;
+		data["toSeconds"] = lead.last_frame * frame_seconds;
 
-	if (worst > 3)
-	{
+		std::string what = lead_red ? "flashes red " : "flashes ";
+		what += std::to_string(lead.flashes) + " times a second";
+		if (red_fails && !lead_red)
+			what += " (red: " + std::to_string(red.flashes) + ")";
+
 		diagnostics.Report(Severity::Warning, "W-A11Y-FLASH",
-			"this document flashes " + std::to_string(worst) + " times a second, over the limit of 3 - "
-			"a seizure risk, and something platform certification asks about",
-			options.document, 0, {{"flashesPerSecond", worst}, {"limit", 3}});
+			"this document " + what + ", over the limit of 3, in the " + std::to_string(lead.width) + "x" +
+				std::to_string(lead.height) + " region at " + std::to_string(lead.x) + "," +
+				std::to_string(lead.y) + " between " + seconds(lead.first_frame) + " and " +
+				seconds(lead.last_frame) + " - a seizure risk, and something platform certification asks about",
+			options.document, 0, data);
 	}
 	else
 	{
 		diagnostics.Report(Severity::Info, "I-A11Y-FLASH",
 			"no flashing over the limit in " + std::to_string(options.filmstrip_frames) + " frames",
-			options.document, 0, {{"flashesPerSecond", worst}, {"limit", 3}});
+			options.document, 0, data);
 	}
 
 	return true;
+}
+
+bool App::AssignData(const std::string& path)
+{
+	const fs::path document_directory = (fs::path(root) / fs::path(document_path).relative_path()).parent_path();
+	return data_model.AssignFrom((document_directory / path).string());
 }
 
 int App::RunOneShot()
@@ -1136,8 +1247,14 @@ int App::RunOneShot()
 		for (const FocusReport& report : focus_reports)
 		{
 			std::printf("step=%d key=%s focus=%s", report.step, report.token.c_str(), report.description.c_str());
+			if (!report.machines.empty())
+				std::printf(" machines=%s", report.machines.c_str());
 			if (!report.screenshot.empty())
 				std::printf(" shot=%s", report.screenshot.c_str());
+			if (std::isinf(report.next_update))
+				std::printf(" next=never");
+			else
+				std::printf(" next=%.3fs", report.next_update);
 			std::printf("\n");
 
 			if (report.step > 0)
@@ -1174,6 +1291,7 @@ void App::HandleFileChanges(const std::vector<std::string>& changed)
 	bool reload_styles = false;
 	bool reload_data = false;
 	bool reload_textures = false;
+	bool reload_machines = false;
 
 	std::string data_absolute;
 	if (!data_path.empty())
@@ -1204,12 +1322,14 @@ void App::HandleFileChanges(const std::vector<std::string>& changed)
 		 * be in it. Every one of those is a change the author expects to see, and a reload of a
 		 * document that did not need one costs a frame.
 		 */
-		const bool markup = extension == ".rml" || extension == ".rcss";
+		const bool markup = extension == ".rml" || extension == ".rcss" || extension == ".fsm";
 
 		if (!markup && dependencies.find(path) == dependencies.end())
 			continue;
 
-		if (extension == ".rml")
+		if (extension == ".fsm")
+			reload_machines = true;
+		else if (extension == ".rml")
 			rebuild_document = true;
 		else if (extension == ".rcss")
 			reload_styles = true;
@@ -1219,7 +1339,7 @@ void App::HandleFileChanges(const std::vector<std::string>& changed)
 			reload_textures = true;
 	}
 
-	if (!rebuild_document && !reload_styles && !reload_data && !reload_textures)
+	if (!rebuild_document && !reload_styles && !reload_data && !reload_textures && !reload_machines)
 		return;
 
 	diagnostics.Reset();
@@ -1241,6 +1361,12 @@ void App::HandleFileChanges(const std::vector<std::string>& changed)
 		render_interface->SweepImages();
 		Rml::ReleaseCompiledGeometry();
 		std::printf("reloaded textures\n");
+	}
+
+	if (reload_machines && !rebuild_document)
+	{
+		machines.Reload();
+		std::printf("reloaded state machines\n");
 	}
 
 	if (reload_data && !rebuild_document)
@@ -1265,8 +1391,10 @@ void App::RebuildDocument()
 	const DocumentState state = CaptureDocumentState(context, document);
 
 	behaviours.Detach();
-	document->Close();
-	// Close is deferred: without this the old document is still alive during the reload.
+	machines.Detach();
+	// Unloaded rather than closed, which would play the document's exit-animations first.
+	context->UnloadDocument(document);
+	// Unloading is deferred: without this the old document is still alive during the reload.
 	context->Update();
 
 	Rml::Factory::ClearStyleSheetCache();
@@ -1286,6 +1414,7 @@ void App::RebuildDocument()
 
 	document->Show();
 	behaviours.Attach(document);
+	machines.Attach(document);
 	ApplyInputClasses();
 	// Layout has to exist before focus and scroll can be put back.
 	context->Update();

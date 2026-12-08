@@ -26,6 +26,8 @@ compile_commands.json
 /Source/ThirdParty/RmlUiLibrary/include/
 /Source/ThirdParty/MsdfgenLibrary/lib/
 /Source/ThirdParty/MsdfgenLibrary/include/
+/Source/ThirdParty/SheenBidiLibrary/lib/
+/Source/ThirdParty/SheenBidiLibrary/include/
 # SkiaSimplify's source IS committed; only the staged library output is generated.
 /bin/
 
@@ -40,3 +42,7 @@ compile_commands.json
 # Docs site build output
 /site/_site/
 /site/node_modules/
+
+# Benchmark output, written by scripts/bench.sh
+/Tools/bench/results/
+__pycache__/

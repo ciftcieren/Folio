@@ -1,6 +1,7 @@
 #include "FolioSpeech.h"
 
 #include "FolioModule.h"
+#include "FolioSpeechBackends.h"
 
 #include "Containers/Ticker.h"
 
@@ -11,6 +12,7 @@ THIRD_PARTY_INCLUDES_START
 #include <sapi.h>
 THIRD_PARTY_INCLUDES_END
 #include "Windows/HideWindowsPlatformTypes.h"
+#include "HAL/PlatformTime.h"
 
 namespace
 {
@@ -148,7 +150,13 @@ namespace
 {
 	TUniquePtr<Folio::ISpeechBackend> MakeDefaultBackend()
 	{
+#if PLATFORM_MAC
+		return Folio::MakeAVSpeechBackend();
+#elif PLATFORM_LINUX
+		return Folio::MakeSpeechDispatcherBackend();
+#else
 		return nullptr;
+#endif
 	}
 }
 

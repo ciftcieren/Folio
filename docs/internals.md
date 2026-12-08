@@ -12,7 +12,7 @@ Everything an author needs is in **[the manual](README.md)**, and what Folio can
 
 Known cases:
 
-- **CSS custom properties and `var()` do not exist in 6.2.** Folio carries its own in `patches/RmlUi/0010-calc-var-grid.patch`, along with `calc()` and `display: grid`. Upstream merged a different `var()` to master 2026-06-07 (PR #947); at RmlUi 7.0, drop Folio's and check its tests (`Tools/uipreview/tests/var.rml`, `calc.rml`, `grid.rml`) still pass. `rcss/themes/default.rcss` expresses design tokens as concrete classes.
+- **CSS custom properties and `var()` do not exist in 6.2.** Folio carries its own in `patches/RmlUi/0010-calc-var-grid.patch`, along with `calc()` and `display: grid`, which `0012-grid-names-areas-content-sizing.patch` extends with named lines and areas, `dense` and content-sized `fr` tracks, and `0013-grid-longhands-repeat-fit-content.patch` with the placement longhands, `grid-template`, `grid`, `auto-fill`, `auto-fit` and `fit-content()`. Upstream merged a different `var()` to master 2026-06-07 (PR #947); at RmlUi 7.0, drop Folio's and check its tests (`Tools/uipreview/tests/var.rml`, `calc.rml`, `grid.rml`, `grid_areas.rml`, `grid_fr.rml`, `grid_repeat.rml`) still pass. `rcss/themes/default.rcss` expresses design tokens as concrete classes.
 - **`:disabled` is set from the `disabled` attribute on any element** (patch 0006). `:focus`, `:focus-visible`, `:checked`, `:hover`, `:active`, `:nth-child()`, `:not()` and `:scope` are all supported.
 - **`Rml::ReleaseMemoryPools()` does not exist** in 6.2, so the reload path cannot use it.
 
@@ -40,6 +40,7 @@ Fetched by CMake at configure time, each pinned to an exact commit in `cmake/Pin
 | [lodepng](https://github.com/lvandeve/lodepng) | pinned commit |
 | [msdfgen](https://github.com/Chlumsky/msdfgen) | 1.12 |
 | [nanosvg](https://github.com/memononen/nanosvg) | pinned commit, vector baking only |
+| [SheenBidi](https://github.com/Tehreer/SheenBidi) | 2.9.0 (Unicode 16), bidi and script itemisation |
 
 Not vcpkg, though upstream RmlUi suggests it: it needs bootstrapping and roughly a gigabyte of tooling before a first build, its RmlUi port tracks its baseline rather than the exact release, and its triplets fix the CRT and toolset, while RmlUi has to use the same toolset as Unreal. FetchContent builds from source with whatever toolset is set.
 
@@ -91,6 +92,31 @@ Without it, a panel measured `(20,20,26)` where `#1f1f28` was expected: `31 x (1
 Three real bugs had to be fixed along the way and none moved that number: gamma, a `CompositeLayers` that popped and re-pushed (which clears the layer it is about to composite), and straight-alpha blending against premultiplied data. **A fix that changes nothing is evidence: measure rather than guess again.** Reading the layer's pixels back took one build and settled it.
 
 Gamma: the target is sRGB and the shader's output is encoded on write, so vertex colours are decoded going in. `pow(2.2)` is not close enough: it lands `#1f1f28` on `(22,22,34)`, because the real sRGB curve has a linear toe and UI colours are dark, exactly where the two disagree. `FLinearColor::FromSRGBColor` gives `(28,28,38)`. The remaining 3/255 is the 8-bit round trip through the target.
+
+## What a host implements
+
+Three hosts embed the core: the Unreal module, `uipreview` (and Studio, which is `uipreview` compiled to WebAssembly), and a Godot proof outside the repository that [other engines](other_engines.md) walks through. A fourth implements these, in this order at startup:
+
+| Seam | What it does | Where the existing hosts do it |
+|---|---|---|
+| `Rml::SystemInterface` | Time and RmlUi's log. | `FolioSystemInterface`, `SystemInterface.cpp` |
+| `Rml::FileInterface` | Opens what documents name. Check `Folio::MapFolioMount` before the content root, so `/folio/folio.rcss` reaches the plugin's `rcss/`. | `FolioFileInterface`, `FileInterface.cpp` |
+| `Folio::IFolioHost` | `ReadFile`, `LogError`, `LogWarning` for the core, installed with `Folio::SetHost` before any face loads. Usually a wrapper over the file interface. | `FolioCoreHost`, `CoreHost.cpp` |
+| `Rml::RenderInterface` and `Folio::IMsdfTextureSink` | One object. RmlUi draws through the first; the font engine makes atlas pages through the second and hands RmlUi their handles. | `FolioRenderInterface`, `RenderInterface.cpp` |
+| `Folio::FFolioFontEngine` | Built over the sink and installed with `Rml::SetFontEngineInterface` before `Rml::Initialise`, which fails without one. | `FFolioModule::StartupModule`, `App::Initialise` |
+| `Folio::RegisterCore` | After `Rml::Initialise`. `Folio::ReleaseCore` after `Rml::Shutdown`. | both |
+
+What the render interface owes the core:
+
+- **A page is a distance field, not colour.** RGBA8, never sRGB, bilinear, clamped, not premultiplied (see [texture formats](#texture-formats)). A draw whose texture handle is a page or an effect alias resolves coverage with `Shaders/Private/FolioMsdf.ush`, fed by `Folio::MakeMsdfShaderParams`. Translate the shader; do not re-derive the numbers.
+- **Gradients can be textures.** With no shader seam, `CompileShader` keeps `Folio::ParseGradient`'s result and `RenderShader` draws `Folio::RasterizeGradient`'s pixels, with UVs divided by the largest texture coordinate in the geometry.
+- **Layers, filters and clip masks are optional, and each one missing has a visible cost** (table under [which advanced rendering features Folio implements](#which-advanced-rendering-features-folio-implements)). An outer `box-shadow` goes through `SaveLayerAsTexture`, so a renderer that returns 0 there draws the element's background as an untextured white box.
+
+Optional: `Folio::Trace::SetHooks` for profiling scopes, and `FFolioFontEngine::SetCacheStore` to keep generated fields between runs.
+
+The frame is `Context::Update`, then `Context::Render` between the renderer's own begin and end. Input goes to `Context::ProcessMouseMove`, `ProcessMouseButtonDown`/`Up`, `ProcessMouseWheel`, `ProcessKeyDown` and `ProcessTextInput`.
+
+Building: `add_subdirectory` on the plugin root with `FOLIO_BUILD_TOOLS=OFF` and link `folio_core`. It brings RmlUi with Folio's patches and its dependencies at the pins in `cmake/Pins.cmake`, and skips GLFW and the tools. Everything else in `Source/Folio` (the accessibility tree, speech, world documents, view models, input glyphs) is Unreal's, and a new host goes without it or writes its own.
 
 ## Rendering
 
@@ -204,6 +230,8 @@ Each top-level key therefore gets its own heap slot (`map<string, unique_ptr<ord
 
 **Keys that appear only after the model is constructed cannot be bound**, since the constructor is gone. A reload that introduces a new top-level key needs a document rebuild.
 
+**A write keeps the value's JSON type.** A checkbox writes a bool and a text field writes a string, and stored as text a `false` reads as truthy and `+` joins numbers as strings. Both JSON models write a bool into a bool, a number into a number, and anything into a string as a string. Text written into a number that does not parse stays text, and a value with no type yet takes the written one. The two are the preview's `JsonDataModel`, which Studio's WebAssembly build shares, and the engine's `FFolioDataModel`. The engine model binds each node by the slot that holds it, so a write replaces the value in its parent rather than mutating an immutable `FJsonValue`.
+
 `VariableDefinition::ReflectMemberNames()` takes no node pointer, so member names cannot be reflected per node. The debugger's data-model viewer will not list JSON object members.
 
 ## Screenshots from a hidden window
@@ -251,6 +279,16 @@ uipreview <doc> --font-report
 ```
 
 Numbers there are inclusive, so a parent scope contains its children.
+
+RmlUi's own zones (data views, element updates, layout, render) reach Insights when `folio.Trace.RmlUi` is on, through two function pointers patch 0050 puts behind its profiling macros. RmlUi is linked into each Folio module separately, so the pointers have to be set in the copy that updates and draws documents, which is the `Folio` module's. `uipreview --font-report` totals them as well.
+
+## What a busy document skips
+
+Three things keep a document that changes every frame from paying for all of itself:
+
+- **A changed row value dirties only the views that read it** (patch 0051). `FFolioObjectModel` reports each moved value as an address, `{"Members", 3, "Health"}`, through `DataModelHandle::DirtyAddress`, and a view updates when one of its addresses is that value, inside it, or contains it. A change of length still dirties the whole array.
+- **Layout reuses what did not change** (patch 0052). An element formatted in an independent formatting context keeps its results by input, and formatting it again with the same input reuses them until `DirtyLayout` reaches it or a descendant. A result is not kept when its subtree handed an absolutely positioned element to a container outside it, and tables are not cached. `ElementDocument::DirtyLayout` discards everything, because it has no element to say where the change was. `folio.Layout.CacheVerify` and `uipreview --layout-cache-check` lay out every pass again without the cache and report any element that lands differently, and `verify.sh` passes with `UIPREVIEW_LAYOUT_CACHE_CHECK=1` set.
+- **A settled document's paint is replayed.** `FFolioRenderInterface::RecordPaint` keeps what a paint handed to Slate, and the canvas and the marker layer hand it over again while the document's render revision, texture epoch, geometry and alpha are unchanged. A paint with a layer composite or a backdrop blur is not kept, because those targets go back to the pool a frame later. A document is only recorded once it has gone a frame without updating, so one that updates every frame pays nothing for it.
 
 ## Toolchain
 
@@ -330,11 +368,42 @@ The general rule: **anything holding an `IMsdfTextureSink` has to die before the
 
 ## Advances changed when the text engine did
 
-Folio's advances come from FreeType's unhinted `linearHoriAdvance`, scaled linearly from design units. Hinted advances do not scale linearly, and a non-linear advance cannot serve one size-independent atlas, so this is deliberate.
+Folio's advances come from FreeType's unhinted `linearHoriAdvance`, scaled linearly from design units. Hinted advances do not scale linearly, and a non-linear advance cannot serve one size-independent atlas, so this is deliberate. The hinted bitmaps for small text use the same advances: light autohinting moves outlines vertically only, so a hinted glyph still fits its unhinted advance, and a size crossing `folio.Font.HintBelow` never reflows.
 
-So every screen re-flows slightly against a hinted rasteriser, and a line break is not stable across dp ratios: an advance is a whole number of pixels at each size, so doubling the ratio halves the relative rounding error and words move between lines.
+Advances accumulate in fractional pixels. `GetStringWidth` rounds the total once, and line breaking calls `GetStringWidthExact` (patch 0016) and compares floats, so a line measured at twice the ratio is exactly twice as wide. Each glyph's origin snaps to the nearest pixel when it is drawn, which keeps the error under half a pixel without letting it add up along a line. Rounding each advance, as Folio did first, made breaks move between ratios.
+
+Two more things had to follow for breaks to hold at ratio 1 and 2. `opsz` is driven from the size in dp (the `GetFontFaceHandle` overload with the dp ratio, also patch 0016): driven from pixels, 16dp text at ratio 2 picked the 32px design, whose advances differ. And `font-size` is an integer in pixels at the font engine, so a ratio like 1.5 still rounds sizes and can still move a break. `verify.sh` checks `typography.rml` and `bidi.rml` break identically at 1 and 2.
 
 `uipreview --metrics-report` and `scripts/verify.sh --baseline` make that visible. Compare like for like: same size, same dp ratio. A break that moves after an engine change is usually correct and still has to be looked at.
+
+## Bidirectional text: SheenBidi, and a paragraph placed only once it is complete
+
+The algorithm is SheenBidi, a portable C implementation of UAX #9 (and of UAX #24 script runs), fetched by `cmake/Pins.cmake` and built from its single-file amalgam. In Unreal it is a static library staged by `build_ue_libs.sh` into `Source/ThirdParty/SheenBidiLibrary`. ICU was the alternative: the engine has it, but the preview tool and the wasm Studio would have to build it, which is tens of megabytes of data tables for one algorithm. SheenBidi passes the Unicode conformance suites and has no platform code.
+
+It runs in two places, both in `FolioBidi.cpp`:
+
+- **The font engine** analyses any string it is given against the shaping context's direction, so a string drawn on its own (a token being measured, a `<text>` segment, a debugger label) still orders its runs. A string with nothing right to left and a left-to-right base skips the analysis.
+- **RmlUi's line layout** asks the font engine for a whole paragraph through `FontEngineInterface::AnalyseBidi` (patch 0015). A paragraph's levels depend on text past any one line (neutrals take the direction of what follows, `dir="auto"` can depend on the last word), so `InlineContainer` holds its closed lines and places their fragments only in `Close`. Each line asks for its visual runs, which applies rules L1 and L2. Text runs split where the level changes; each piece becomes its own `ElementText` line with a direction, in logical order, so `<text>`'s reveal and the accessibility walk still read the text in order. An inline box is placed once per contiguous visual piece, with its left and right spacing on the pieces at its visual ends.
+
+Each piece is shaped in its run's direction with the paragraph's text either side as context (`TextShapingContext::context_before` and `context_after`, patch 0017), which is what keeps an Arabic word joined across an element boundary or a selection edge. Line breaking measures a text element's first and last token against up to five characters of the text beside the element (patch 0018), found by walking inline siblings in document order, so a word split between elements is measured as it is drawn.
+
+`text-overflow` follows the paragraph direction (patch 0018). An overflowing line is start-aligned, as CSS asks, so a right-to-left one overflows on the left. Each piece of the line that crosses the clip edge is trimmed from the end facing it, which for a piece running against the paragraph is its logical start, and pieces wholly past the edge are dropped. The clip edges are measured from the parent's content box rather than from the text element. HarfBuzz mirrors brackets in right-to-left runs; the simple shaper does it with SheenBidi's mirroring table.
+
+`tests/bidi.html` is the same content as `tests/bidi.rml` for comparing against a browser. Edge's render matched in run order, alignment and span splitting, except that Folio does not synthesise bold for a face with no bold.
+
+## Hinted text: a second atlas, drawn by the field shader
+
+Small text comes from FreeType's light autohinter (`FT_LOAD_TARGET_LIGHT | FT_LOAD_FORCE_AUTOHINT`, rendered grayscale), packed into single-channel coverage pages that every face shares, through `IMsdfTextureSink::CreateCoveragePage`. A coverage page is a binding like an effect alias, with `EMsdfEffect::Coverage`, so it goes through the same shader as a field on every path, Slate's material included, and the material needed no change.
+
+`FFolioFontEngine::ShouldHint` decides per string. It hints when the size is at or under the threshold, `TextShapingContext::pixel_aligned` is set, the only effect is a hard shadow, and no painter moves glyphs. `pixel_aligned` comes from `ElementText::IsPixelAligned` (patch 0016): false under a transform or `text-rendering: geometricPrecision`, and text regenerates when it changes. A projected world document sets `geometricPrecision` on its root.
+
+Coverage pages are point sampled and the quads are placed on whole pixels. Unreal's render interface also rounds the translation of a coverage draw, since a fractional element offset would otherwise blur it.
+
+**Gamma.** FreeType's coverage is linear. A target that stores encoded colour (the preview, a world document after the tonemapper) blends it in encoded space, which thickens dark text on a light ground and thins light text on a dark one. The shader corrects towards linear-light blending by the text colour's luminance, with `1 - (1 - c)^(1/g)` for dark text and `c^(1/g)` for light. `g` is 1.45. At 2.2, dark body text read visibly lighter than the same face from distance fields, which are not corrected, and FreeType's stem darkening made light text heavy when it was tried as the counterweight. A target that blends linearly gets `CoverageLinear`, which skips the correction: a layer, an in-scene world document, and Slate's own path, which converts vertex colour to linear. Run with the correction, hinted text on a screen document came out visibly heavier than the distance-field text beside it; without it the two match, both a little heavier than the preview's, which is the colour pipeline difference described under comparing the two renderers.
+
+**Cost.** A hinted glyph is rasterised once per pixel size, at 1 byte per texel against a field's 4. The first coverage page costs 1 MB at the default page size of 1024, next to 4 MB for the first field page. `small_text.rml` at ratio 1 rasterises 122 glyphs at 12, 13 and 14 pixels into that one page and leaves 56 glyphs on fields. Drawing is one quad per glyph and one draw per page, as with fields, so hinted and field text in one element are two draws. A string's layout is cached per handle, so the bidi and script analysis runs once per distinct string, not once per frame. The draw itself was compared by draw count and not timed. `folio.Font.Report` prints `coverage-pages`, `coverage` and `hinted`.
+
+The threshold is 18px because 12 to 14dp body text reaches 18px at a 1440p display's usual ratio, and at 4K the same text is well above it, where fields resolve stems as evenly as hinting.
 
 ## Baking is a build step, not a runtime one
 
@@ -531,6 +600,8 @@ The larger axis wins, so a diagonal push means one direction rather than two, in
 The navigator is reset on focus loss: a stick held while focus moves elsewhere would otherwise keep repeating into a document that is no longer in front.
 
 Navigation keys are sent down **and up** together. RmlUi navigates on the press, but an element left believing a key is still held misbehaves the next time that key arrives.
+
+**Confirm is the exception.** Patch 0012 makes RmlUi press the focused element on `KI_RETURN` down (`mousedown`, `:active`) and click it on the matching up, so a confirm that went down and up at once could never be held. The canvas sends a pad's confirm down on the press and keeps the button in `HeldNavigation` until its release, which sends the up; `Folio::IsHeldNavigationKey` names the key that works this way. RmlUi has no notion of key repeat, so the patch treats a second keydown on the element it already pressed as a repeat. Focus loss drops a held confirm without sending its up, because the up would click.
 
 ## Dev tooling is compiled out of Shipping, except one UCLASS
 
@@ -762,6 +833,22 @@ A recorded colour is a byte triple, and what has to happen to it depends on wher
 
 Getting this wrong is quiet: everything renders in the right place at the right size, and the colours read as "a bit dark" rather than as a bug. `FFolioDrawList::SetDecodeSrgb` is the switch, and the layer path and the world path disagree about it on purpose.
 
+## The preview draws with Slate's colour pipeline
+
+A screen document's colour goes through these steps in the engine, and `uipreview` repeats each one (`RenderInterface_GL3::SetSlateColour`, from `patches/RmlUi/0035-gl3-slate-colour.patch`):
+
+- **Vertex colour is decoded.** Slate's vertex shader runs `sRGBToLinear` on the premultiplied byte colour (`SOURCE_IN_LINEAR_SPACE`), so it is interpolated across a triangle in linear light. Text is the exception: Folio hands Slate the straight colour and `M_FolioMSDF`, an AlphaComposite material, premultiplies it in linear.
+- **Art is decoded.** Images and baked gradients are `SRGB` textures, so the sampler decodes them and filters in linear. A distance field atlas and a layer target are not.
+- **The output is encoded.** Slate's pixel shader ends with `LinearToSrgb` at the default display gamma of 2.2, and the backbuffer is eight bits and not sRGB, so blending happens between encoded values. The encode is applied to the premultiplied colour, which is why an antialiased edge or a glyph's rim comes out brighter than the same alpha blended in gamma space.
+- **A layer holds linear values.** `RTF_RGBA8` with no override format is not an sRGB target, so a layer stores the linear values `FolioUI.usf` writes, and the passes over it work in linear light. Compositing a layer through Slate encodes it on the way out. The 8-bit layer is where the 3/255 darkening comes from, and the preview's layers are 8-bit too, so it shows it.
+- **A backdrop is encoded.** Slate's post-process blur reads the backbuffer, so `backdrop-filter` works on encoded values. The preview's base layer stands in for the backbuffer, and a backdrop copied out of it keeps its encoding there and back.
+- **A gradient is a bake.** The engine evaluates it into a texture of at most 256 texels a side, sampled at texel corners spread over the box, and draws the texture filtered. The preview evaluates the same four texels around each fragment (`SetGradientBakeBox`), so a hard stop over a big box is soft in both.
+- **No multisampling.** Slate draws at one sample a pixel, and a multisampled layer resolves a partly covered antialiasing skirt to a different colour. The preview's layers are built with `RMLUI_NUM_MSAA_SAMPLES=0`.
+
+`--draw-mode after-tonemap` turns all of it off, which is what an After Tonemap world document does: byte colours as written, encoded throughout. In Scene and Surface go through the tonemapper or a lit material, which the preview does not attempt.
+
+Measured with `compare_renderers.sh --images` at 1280x720 and a tolerance of 4. Flat and translucent colour and antialiased edges differ by at most 1 level, and text with its font effects by at most 2. Gradients and `mask-image` differ by at most 14, on under 0.04% of pixels. Two things still differ: a blur's kernel, which moves its edge band by up to about 20 levels, and a blurred outer `box-shadow`, which the engine paints over its own element.
+
 ## A scene view does not expose the render-resolution view rect
 
 `FSceneView` has `UnscaledViewRect` and `UnconstrainedViewRect`, both at display resolution. The render-resolution rectangle lives on `FViewInfo`, private to the Renderer module, so a scene view extension drawing its own geometry cannot set a viewport matching the view.
@@ -806,16 +893,15 @@ Three things have to move together: the target itself; `Backend::GetFramebufferS
 
 Verified at 1280x720, 2560x1440, 5120x2880 and 7680x4320 on a 1440p display: all render at exactly the size asked for, and the 4x render downsampled matches the 1x render to a mean of 2.8/255.
 
-## Comparing the two renderers: match dp, and compare coverage rather than colour
+## Comparing the two renderers: match dp, and draw through the screen path
 
-`folio.Surface.Shot <doc> <out.png> [w] [h]` is the engine's answer to `uipreview --screenshot`. It renders through the surface path rather than screenshotting the viewport, so the image is the document and nothing else, on a transparent ground.
+`folio.Screen.Shot <doc> <out.png> [dp]` is the engine's answer to `uipreview --screenshot`. It puts the document on the game viewport over a black image, waits some frames, and reads the backbuffer with `FSlateApplication::TakeScreenshot`, so whatever Slate does to colour is in the picture. `FWidgetRenderer` would be simpler and does not do: in a `-game` run it drew the backgrounds and none of the text, because the material batches never reached its target.
 
-Two things have to be right before a comparison means anything:
+`folio.Surface.Shot` renders through the surface path instead, on a transparent ground. Its colour is a surface's, which is not the screen's.
 
-- **Pin the dp ratio on both.** The preview's ratio follows its viewport by default (`--dp-reference`, 1080), and the engine host is told one directly. Unmatched, every length differs and the images look like a layout bug. `uipreview --dp-ratio 1` against a host updated with a ratio of 1 lines the two up exactly.
-- **Compare coverage, not RGB.** The engine writes premultiplied colour on a transparent ground; the preview composites onto an opaque one, and does no sRGB conversion where Slate linearises vertex colour and applies display gamma. The same document is a different colour in each and the same shape in both.
+**Pin the dp ratio on both.** The preview's ratio follows its viewport by default (`--dp-reference`, 1080), and the engine host is told one directly. Unmatched, every length differs and the images look like a layout bug. `uipreview --dp-ratio 1` against a host updated with a ratio of 1 lines the two up exactly.
 
-`./scripts/compare_renderers.sh` does the comparison without diffing images. Both sides emit the same metrics schema (`uipreview --metrics-report` and `folio.Metrics.Report`), and it compares boxes, font sizes and where every text line landed. Exact, no tolerance to tune, and a failure names the element rather than a pixel count. `Folio::ComputeElementPath` is shared between the two so they cannot disagree about what names an element, which would report a naming difference as a divergence.
+`./scripts/compare_renderers.sh --images` diffs the pictures; see the preview's colour pipeline below for why they match. Without `--images` it does the comparison without diffing images. Both sides emit the same metrics schema (`uipreview --metrics-report` and `folio.Metrics.Report`), and it compares boxes, font sizes and where every text line landed. Exact, no tolerance to tune, and a failure names the element rather than a pixel count. `Folio::ComputeElementPath` is shared between the two so they cannot disagree about what names an element, which would report a naming difference as a divergence.
 
 First run: all five documents agree exactly, 109 text elements between them.
 
@@ -903,3 +989,31 @@ A document ending with a full-screen sheen, scrim or vignette keeps all its text
 Slate gamma-encodes a material's colour after the material has run (`GammaCorrect` in `SlateElementPixelShader.usf`). With `AlphaComposite` the material's colour is already colour x coverage, so the encoding lands on that product: `encode(c x colour) + (1 - c) x background`. Encoding brightens small values steeply, so every partly covered edge pixel came out too bright, and text on screen read heavier and harsher than the preview tool's. Measured against a lossless PIE capture at the same scale, that model fitted Unreal's pixels at 0.98-1.00 across three sizes; plain blending did not (1.25-1.51).
 
 The material therefore divides the shaded colour by its coverage (floored, so an empty pixel does not divide by zero) and is `Translucent`: Slate encodes the straight colour and blends it by coverage, `c x encode(colour) + (1 - c) x background`, which is what the preview tool does. Only Slate's path uses this material; the layer, recording and world paths resolve fields through their own shaders and blend states.
+
+## A background's skirt is placed per draw under a transform
+
+Patch 0001's skirt is a ring of transparent vertices one pixel out from a background or border, in the element's own space. A transform that does more than translate scales or shears that ramp: under `skewX(-60deg)` a slanted edge gets a fraction of a pixel of ramp and steps, and under `scale(3)` it blurs across three.
+
+Patch 0030 marks each skirt vertex with the angles of the two edge normals meeting at it, in its texture coordinates offset by `MeshUtilities::BackgroundSkirtMarker`, with its colour fully transparent. `FolioCore/FolioEdgeSkirt.h` decodes them when the geometry is compiled. When RmlUi's transform distorts, it places each one so every edge's ramp is the antialias width on screen, using the Jacobian of the full projection at the ring point. The UE render interface does this in `WidenSkirt` before projection. The preview does it in `RenderWidenedSkirt`, which compiles a throwaway geometry per draw. Untransformed and translated geometry is drawn as generated, so axis-aligned output is unchanged and costs nothing extra.
+
+A single-colour border also gets a skirt of no width on its inner edge, marked with the marker negated. It draws nothing until a transform opens it.
+
+Shader and textured geometry is not widened. A gradient decorator overwrites the texture coordinates with its own, so its skirt cannot be found.
+
+## A clip mask is render state, not a layer's
+
+RmlUi's GL3 renderer shares one stencil between every layer, and RmlUi relies on it. A box-shadow sets its mask while the blur layer is on top, then composites the blurred layer into the one below and expects the mask to clip that composite. That is what keeps an outer shadow off its own element and an inset one inside the rounded padding box. `FFolioLayerStack` kept the mask per layer, so the composite was unmasked, a soft shadow painted over its element, and an inset shadow drew square corners.
+
+The stack now keeps the current mask's operations in document space and a version number. A layer that is drawn or composited into under a mask its stencil does not hold replays the operations first (`SyncMask`).
+
+On Slate's path a mask is a clipping quad. Under a transform that turns or shears it, that clips to the wrong shape, so `RenderToClipMask` opens a layer instead (`OpenClipLayer`) and the mask becomes a stencil in it. The layer composites to Slate when the mask is turned off. An untransformed rounded clip still clips to its square bounds on Slate's path.
+
+## An inset shadow's blur reads past the padding box
+
+RmlUi drew an inset shadow by filling the padding box outside the shadow's shape and blurring that. CSS blurs everything outside the shape, so at the padding edge the blur should read shadow and read nothing: the shadow faded toward its darkest edge, one with no spread vanished, and an offset one showed on one side. Patch 0032 extends the shadow texture by the blur and fills all of it outside the shape; the composite is still clipped to the padding box.
+
+## A translucent stroke is unioned before it is drawn
+
+The stroker builds a path's stroke as overlapping pieces (segments, joins and caps). Opaque, they composite as one; translucent, they darken where they overlap. A translucent stroke is built into a scratch mesh instead, its solid triangles are taken out wound alike, and `Detail::AddFill` fills their union by the nonzero rule with one feather round the outside.
+
+The slab filler needed four changes to fill a soup of triangles cleanly. Coincident edges are merged with their windings summed, so the edges neighbouring triangles share cancel; that took the test document's translucent strokes from 4.7 ms to 0.7 ms a build. Every vertex is snapped onto the slab boundary its height merged into, and a slab thinner than 0.05 px draws no flat feather. Near-horizontal interior edges otherwise left slivers whose spans disagreed with their neighbours, and the flat feather turned each into a line a pixel tall. A sliver still becomes what the next slab is compared against, or a slanted edge reads as having moved sideways across it and gets a flat feather of its own, a bright speck where it overlaps the side feather. Side feathers that carry one edge of the shape from slab to slab share their outer corner at the mitre, so the feather is one band.

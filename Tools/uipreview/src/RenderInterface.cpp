@@ -1,6 +1,7 @@
 #include "RenderInterface.h"
 
 #include <cstdio>
+#include <cstring>
 
 #include "FolioCore/MsdfSidecar.h"
 
@@ -392,6 +393,7 @@ Rml::CompiledGeometryHandle PreviewRenderInterface::CompileGeometry(Rml::Span<co
 		// gone, so they are kept here. GL buffers are only built if a draw actually needs them.
 		shadow.vertices.assign(vertices.begin(), vertices.end());
 		shadow.indices.assign(indices.begin(), indices.end());
+		Folio::EdgeSkirt::Collect(vertices, Folio::EdgeSkirt::CurrentWidth(), shadow.skirt);
 	}
 
 	return handle;
@@ -414,6 +416,12 @@ void PreviewRenderInterface::RenderGeometry(Rml::CompiledGeometryHandle geometry
 
 	const auto binding = msdf_bindings.find(texture);
 	const auto shadow = shadow_geometry.find(geometry);
+
+	if (distorting_transform && !texture && shadow != shadow_geometry.end() && !shadow->second.skirt.empty())
+	{
+		RenderWidenedSkirt(shadow->second, translation);
+		return;
+	}
 
 	if (binding == msdf_bindings.end() || shadow == shadow_geometry.end())
 	{
@@ -443,8 +451,10 @@ void PreviewRenderInterface::RenderGeometry(Rml::CompiledGeometryHandle geometry
 		? 0u
 		: ResolveFill(binding->second.effect.FillImage);
 
-	msdf_program.Bind(GetTransform(), translation, binding->second.texture, binding->second.unit_range,
-		binding->second.effect, msdf_sharpen, fill, float(viewport.y));
+	const MsdfBinding& field = binding->second;
+	msdf_program.Bind(GetTransform(), translation, field.texture,
+		Folio::MakeMsdfShaderParams(field.params, field.size, field.effect), field.effect, msdf_sharpen, fill,
+		float(viewport.y), IsSlateColour(), IsSlateColour() && IsTargetEncoded());
 
 	glBindVertexArray(shadow->second.msdf.vao);
 	glDrawElements(GL_TRIANGLES, shadow->second.msdf.index_count, GL_UNSIGNED_INT, nullptr);
@@ -456,11 +466,43 @@ void PreviewRenderInterface::RenderGeometry(Rml::CompiledGeometryHandle geometry
 	ResetProgram();
 }
 
+void PreviewRenderInterface::RenderWidenedSkirt(ShadowGeometry& shadow, Rml::Vector2f translation)
+{
+	const bool placed = shadow.widened && shadow.widened_translation == translation
+		&& std::memcmp(shadow.widened_matrix.data(), transform_matrix.data(), sizeof(float) * 16) == 0;
+	if (!placed)
+	{
+		if (shadow.widened)
+			RenderInterface_GL3::ReleaseGeometry(shadow.widened);
+
+		skirt_scratch = shadow.vertices;
+		for (const Folio::EdgeSkirt::FVertex& skirt : shadow.skirt)
+			skirt_scratch[skirt.Index].position = Folio::EdgeSkirt::Place(skirt, transform_matrix, translation);
+
+		shadow.widened = RenderInterface_GL3::CompileGeometry(skirt_scratch, shadow.indices);
+		shadow.widened_matrix = transform_matrix;
+		shadow.widened_translation = translation;
+	}
+
+	RenderInterface_GL3::RenderGeometry(shadow.widened, translation, {});
+}
+
+void PreviewRenderInterface::SetTransform(const Rml::Matrix4f* transform)
+{
+	distorting_transform = transform && Folio::EdgeSkirt::Distorts(*transform);
+	if (transform)
+		transform_matrix = *transform;
+
+	RenderInterface_GL3::SetTransform(transform);
+}
+
 void PreviewRenderInterface::ReleaseGeometry(Rml::CompiledGeometryHandle geometry)
 {
 	if (const auto shadow = shadow_geometry.find(geometry); shadow != shadow_geometry.end())
 	{
 		shadow->second.msdf.Release();
+		if (shadow->second.widened)
+			RenderInterface_GL3::ReleaseGeometry(shadow->second.widened);
 		shadow_geometry.erase(shadow);
 	}
 
@@ -518,8 +560,10 @@ Folio::FMsdfHandle PreviewRenderInterface::CreateAtlasPage(Folio::FMsdfPoint siz
 
 	// Explicitly not sRGB: these channels are distances, not colour. Bilinear because the whole
 	// method depends on interpolating between distances, and clamped because a field has no
-	// meaningful value past its own edge.
-	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, size.X, size.Y, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+	// meaningful value past its own edge. Zeroed, as the engine's page is: filtering reads the texels
+	// between glyphs, and uninitialised ones make the same document render differently run to run.
+	const std::vector<unsigned char> zeros(size_t(size.X) * size_t(size.Y) * 4, 0);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, size.X, size.Y, 0, GL_RGBA, GL_UNSIGNED_BYTE, zeros.data());
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
@@ -530,8 +574,8 @@ Folio::FMsdfHandle PreviewRenderInterface::CreateAtlasPage(Folio::FMsdfPoint siz
 	const Rml::TextureHandle handle = next_msdf_handle++;
 	MsdfBinding& binding = msdf_bindings[handle];
 	binding.texture = texture;
-	binding.unit_range = Rml::Vector2f(float(params.PxRange) / float(size.X),
-		float(params.PxRange) / float(size.Y));
+	binding.params = params;
+	binding.size = size;
 
 	return Folio::FMsdfHandle(handle);
 }
@@ -548,6 +592,53 @@ void PreviewRenderInterface::UploadAtlasRegion(Folio::FMsdfHandle page, Folio::F
 	glTexSubImage2D(GL_TEXTURE_2D, 0, region.X, region.Y, region.Width, region.Height,
 		GL_RGBA, GL_UNSIGNED_BYTE, rgba);
 	glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+	glBindTexture(GL_TEXTURE_2D, 0);
+}
+
+Folio::FMsdfHandle PreviewRenderInterface::CreateCoveragePage(Folio::FMsdfPoint size)
+{
+	if (size.X <= 0 || size.Y <= 0)
+		return Folio::InvalidMsdfHandle;
+
+	GLuint texture = 0;
+	glGenTextures(1, &texture);
+	glBindTexture(GL_TEXTURE_2D, texture);
+
+	// One channel of linear coverage. Nearest, because a hinted glyph is drawn texel for pixel and
+	// a fractional translation would otherwise blur it rather than move it.
+	const std::vector<unsigned char> zeros(size_t(size.X) * size_t(size.Y), 0);
+	glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, size.X, size.Y, 0, GL_RED, GL_UNSIGNED_BYTE, zeros.data());
+	glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+	glBindTexture(GL_TEXTURE_2D, 0);
+
+	const Rml::TextureHandle handle = next_msdf_handle++;
+	MsdfBinding& binding = msdf_bindings[handle];
+	binding.texture = texture;
+	binding.params.PxRange = 1;
+	binding.size = size;
+	binding.effect.Effect = Folio::EMsdfEffect::Coverage;
+
+	return Folio::FMsdfHandle(handle);
+}
+
+void PreviewRenderInterface::UploadCoverageRegion(Folio::FMsdfHandle page, Folio::FMsdfRect region,
+	const unsigned char* coverage, int stride)
+{
+	const auto binding = msdf_bindings.find(Rml::TextureHandle(page));
+	if (binding == msdf_bindings.end() || coverage == nullptr)
+		return;
+
+	glBindTexture(GL_TEXTURE_2D, binding->second.texture);
+	glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+	glPixelStorei(GL_UNPACK_ROW_LENGTH, stride);
+	glTexSubImage2D(GL_TEXTURE_2D, 0, region.X, region.Y, region.Width, region.Height, GL_RED, GL_UNSIGNED_BYTE, coverage);
+	glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+	glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
 	glBindTexture(GL_TEXTURE_2D, 0);
 }
 
@@ -593,12 +684,14 @@ Rml::CompiledFilterHandle PreviewRenderInterface::CompileFilter(const Rml::Strin
 		auto filter = std::make_unique<CustomFilter>();
 		if (name == "glow")
 		{
-			const Rml::ColourbPremultiplied colour = Rml::Get(parameters, "color", Rml::Colourb(255, 255, 255, 255)).ToPremultiplied();
+			// Premultiplied in whichever space the layer holds, as the engine tints its halo.
+			const Rml::Colourb colour = Rml::Get(parameters, "color", Rml::Colourb(255, 255, 255, 255));
+			const float alpha = colour.alpha / 255.0f;
 			filter->halo = true;
-			filter->colour[0] = colour.red / 255.0f;
-			filter->colour[1] = colour.green / 255.0f;
-			filter->colour[2] = colour.blue / 255.0f;
-			filter->colour[3] = colour.alpha / 255.0f;
+			filter->colour[0] = LayerColour(colour.red / 255.0f) * alpha;
+			filter->colour[1] = LayerColour(colour.green / 255.0f) * alpha;
+			filter->colour[2] = LayerColour(colour.blue / 255.0f) * alpha;
+			filter->colour[3] = alpha;
 			filter->sigma = Rml::Get(parameters, "sigma", 0.0f);
 			filter->strength = Rml::Get(parameters, "strength", 1.0f);
 		}
@@ -606,6 +699,16 @@ Rml::CompiledFilterHandle PreviewRenderInterface::CompileFilter(const Rml::Strin
 		{
 			filter->shader = Rml::Get(parameters, "name", Rml::String());
 			Folio::DecodeShaderFilterArgs(Rml::Get(parameters, "args", Rml::String()), filter->args);
+
+			// A colour argument reaches the engine's shader decoded, like every colour on a layer.
+			for (Folio::FShaderFilterArg& arg : filter->args)
+			{
+				if (arg.Kind == Folio::FShaderFilterArg::EKind::Colour)
+				{
+					for (int channel = 0; channel < 3; ++channel)
+						arg.Colour[channel] = LayerColour(arg.Colour[channel]);
+				}
+			}
 		}
 
 		const Rml::CompiledFilterHandle handle = CompileCustomFilter(filter.get());
@@ -631,6 +734,14 @@ void PreviewRenderInterface::ReleaseFilter(Rml::CompiledFilterHandle filter)
 	outside_blurs.erase(filter);
 	RenderInterface_GL3::ReleaseFilter(filter);
 	custom_filters.erase(filter);
+}
+
+float PreviewRenderInterface::LayerColour(const float encoded) const
+{
+	if (!IsSlateColour())
+		return encoded;
+
+	return encoded <= 0.04045f ? encoded / 12.92f : std::pow((encoded + 0.055f) / 1.055f, 2.4f);
 }
 
 void PreviewRenderInterface::RenderCustomFilter(void* user_data, unsigned int source_texture, int width, int height)
@@ -793,6 +904,18 @@ void PreviewRenderInterface::RenderShader(Rml::CompiledShaderHandle shader,
 	const auto found = shader_effects.find(shader);
 	if (found == shader_effects.end())
 	{
+		// The engine bakes a gradient for the box its texture coordinates reach, and draws the bake.
+		if (const auto shadow = shadow_geometry.find(geometry); shadow != shadow_geometry.end() && !shadow->second.vertices.empty())
+		{
+			Rml::Vector2f extent = shadow->second.vertices[0].tex_coord;
+			for (const Rml::Vertex& vertex : shadow->second.vertices)
+			{
+				extent.x = std::max(extent.x, vertex.tex_coord.x);
+				extent.y = std::max(extent.y, vertex.tex_coord.y);
+			}
+			SetGradientBakeBox(Rml::Vector2f(std::max(extent.x, 1.0f), std::max(extent.y, 1.0f)));
+		}
+
 		RenderInterface_GL3::RenderShader(shader, geometry, translation, texture);
 		return;
 	}

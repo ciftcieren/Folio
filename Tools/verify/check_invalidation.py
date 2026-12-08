@@ -22,8 +22,12 @@ from __future__ import annotations
 import argparse
 import pathlib
 import re
+import shutil
 import subprocess
 import sys
+import time
+
+STARTUP_SECONDS = 300
 
 TRACE = re.compile(r"folio invalidation: updated because '([^']*)', next update in (.+)$")
 
@@ -43,12 +47,17 @@ class Case:
 # folio.Show does not take focus, which is what the static case needs; folio.NavTest does, which is what
 # the caret needs, since the blink timer only runs while the field has focus.
 CASES = (
-    Case("static", "folio.Show", "UI/examples/panel.rml", 20,
+    Case("static", "folio.Show", "/folio/examples/borders.rml", 20,
          min_updates=1, max_updates=12, expect_delay="never"),
     Case("animated", "folio.Show", "/folio/examples/crt_terminal.rml", 20,
          min_updates=200, max_updates=10 ** 9, expect_delay="0.000s"),
-    Case("caret", "folio.NavTest", "/folio/examples/crt_terminal.rml", 20,
+    # Staged into the project from Tools/uipreview/tests, since no shipped example has a focused field
+    # with nothing else moving.
+    Case("caret", "folio.NavTest", "UI/FolioIdle/idle_caret.rml", 20,
          min_updates=10, max_updates=400, expect_delay="timer"),
+    # A machine waiting out `after 0.6s` asks for an update when it is due and for nothing in between.
+    Case("state machine", "folio.Show", "/folio/examples/state_machine.rml", 20,
+         min_updates=20, max_updates=200, expect_delay="timer"),
     # RmlUi asks for nothing here, so only the animated filter keeps the document drawing.
     Case("shader filter", "folio.Filters.RegisterExamples, folio.Show", "/folio/examples/shader_filters.rml", 20,
          min_updates=200, max_updates=10 ** 9, expect_delay="never"),
@@ -69,13 +78,24 @@ def run_case(editor: pathlib.Path, uproject: pathlib.Path, case: Case,
         f"-log={log_name}",
     ]
 
+    process = subprocess.Popen(arguments, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
-        subprocess.run(arguments, timeout=case.seconds, stdout=subprocess.DEVNULL,
-                       stderr=subprocess.DEVNULL)
-    except subprocess.TimeoutExpired:
-        # Expected: nothing tells the game to quit, so the window is closed by the timeout and the log
-        # holds however many frames fitted in the window.
-        pass
+        # The window opens at the document's first traced update, so a slow start (shader compiles, a
+        # busy machine) does not eat into it.
+        started = time.monotonic()
+        while time.monotonic() - started < STARTUP_SECONDS and process.poll() is None:
+            if log_path.is_file() and TRACE.search(log_path.read_text(encoding="utf-8", errors="replace")):
+                break
+            time.sleep(0.5)
+        if process.poll() is None:
+            try:
+                process.wait(timeout=case.seconds)
+            except subprocess.TimeoutExpired:
+                pass
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait()
 
     if not log_path.is_file():
         return False, f"no log at {log_path}"
@@ -127,6 +147,10 @@ def main() -> int:
         print(f"check_invalidation: no project at {uproject}", file=sys.stderr)
         return 2
 
+    staged = uproject.parent / "UI/FolioIdle"
+    staged.mkdir(parents=True, exist_ok=True)
+    shutil.copy(pathlib.Path(__file__).resolve().parents[1] / "uipreview/tests/idle_caret.rml", staged)
+
     failures = 0
     for case in CASES:
         if args.filter and args.filter not in case.name:
@@ -136,6 +160,8 @@ def main() -> int:
         passed, detail = run_case(editor, uproject, case, logs)
         print(("ok   " if passed else "FAIL ") + detail)
         failures += 0 if passed else 1
+
+    shutil.rmtree(staged, ignore_errors=True)
 
     print("")
     if failures:

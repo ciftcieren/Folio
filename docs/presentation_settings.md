@@ -2,6 +2,8 @@
 
 Larger text, less movement, higher contrast, no screen effects and paced or instant text, each one line of game code against a stylesheet written to expect it.
 
+![A survival HUD at a campfire, switching between the default look, high contrast, 150% text size and reduced motion](images/player_settings.gif)
+
 ## Turn them on
 
 ```cpp
@@ -10,7 +12,7 @@ UFolioAccessibilityLibrary::SetReducedMotion(true);
 UFolioAccessibilityLibrary::SetHighContrast(true);
 ```
 
-These change how a screen looks and nothing about what it means. All are global, reach documents opened afterwards, and are off by default and never inferred from the operating system. [Screen effects](#screen-effects) and [text speed](#text-speed) are set the same way.
+These change how a screen looks and nothing about what it means. All are global, reach documents opened afterwards, and are off by default and never inferred from the operating system. Setting one to the value it already has does nothing. A settings screen can apply all its options whenever one changes. [Screen effects](#screen-effects) and [text speed](#text-speed) are set the same way.
 
 `folio.Accessibility.TextScale`, `.ReducedMotion` and `.HighContrast` do the same from the console.
 
@@ -54,12 +56,12 @@ Every shipped recipe is checked at 150% as well as at 100%.
 
 Vestibular disorders make large movement unpleasant, and a menu that slides, scales and parallaxes is the usual trigger.
 
-It is a theme, `reduced-motion`, declared in `rcss/folio.rcss` (the user-agent stylesheet every document links), so it reaches a game's own rules and elements the theme has never heard of:
+It is a theme, `reduced-motion`. While it is on, transitions, animations and `exit-animation` do not start. Values jump to their targets and elements leave at once. Folio's RmlUi checks the theme itself, so it reaches a game's own rules whatever their selectors. `rcss/folio.rcss` also declares it for anything that reads the theme from a stylesheet:
 
 ```css
 @media (theme: reduced-motion)
 {
-    * { transition: none; animation: none; }
+    * { transition: none; animation: none; exit-animation: none; }
 }
 ```
 
@@ -71,7 +73,7 @@ A shader decorator has no clock of its own; it moves only through a stylesheet a
 
 ## High contrast
 
-`rcss/themes/default.rcss` carries a `high-contrast` block. The focus ring gains width as well as contrast, since a 2dp ring is often invisible to the players who need this, and disabled controls stop relying on opacity alone.
+`rcss/themes/default.rcss` has a `high-contrast` block that holds every library component's text to 7:1, including resting tabs, segment and radio labels, and disabled text. The focus ring gains width as well as contrast, since a 2dp ring is often invisible to the players who need this, and disabled controls stop relying on opacity alone. `scripts/verify.sh` checks the components at 7:1 in `Tools/uipreview/tests/components.rml`.
 
 A screen that writes its own colours has to answer the setting itself, because a theme cannot reach a rule inside a document's own `<style>`:
 

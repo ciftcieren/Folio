@@ -29,14 +29,6 @@ export const vocabulary = data as Vocabulary;
 
 /** CSS that parses as nothing in RCSS, with what to write instead. */
 export const BANNED: Record<string, string> = {
-	'grid': 'Use `grid-template-columns` and `grid-template-rows`.',
-	'grid-template': 'Use `grid-template-columns` and `grid-template-rows`.',
-	'grid-template-areas': 'There are no named areas: place items with `grid-column` and `grid-row`.',
-	'grid-area': 'Use `grid-column` and `grid-row`.',
-	'grid-column-start': 'Use `grid-column: <start> / <end>`.',
-	'grid-column-end': 'Use `grid-column: <start> / <end>`.',
-	'grid-row-start': 'Use `grid-row: <start> / <end>`.',
-	'grid-row-end': 'Use `grid-row: <start> / <end>`.',
 	'grid-gap': 'Use `gap`.',
 	'background-image': 'Use `decorator: image(...)`.',
 	'background-size': 'Use the image decorator\'s fit modes.',
@@ -87,6 +79,7 @@ export const VALUE_NOTES: Record<string, string> = {
 const EXTRA_KEYWORDS: Record<string, string[]> = {
 	'transition': vocabulary.animationKeywords,
 	'animation': vocabulary.animationKeywords,
+	'exit-animation': vocabulary.animationKeywords,
 	'transform': ['none'],
 	'decorator': ['none'],
 	'filter': ['none'],
@@ -102,6 +95,9 @@ const FUNCTIONS: Record<string, () => string[]> = {
 	'filter': () => vocabulary.filters.filter((name) => name !== 'outside-blur'),
 	'backdrop-filter': () => vocabulary.filters,
 	'font-effect': () => vocabulary.fontEffects,
+	'transition': () => ['spring'],
+	'animation': () => ['spring'],
+	'exit-animation': () => ['spring'],
 	'transform': () => ['translate', 'translateX', 'translateY', 'translateZ', 'translate3d', 'scale', 'scaleX', 'scaleY', 'scaleZ', 'scale3d', 'rotate', 'rotateX', 'rotateY', 'rotateZ', 'rotate3d', 'skew', 'skewX', 'skewY', 'perspective', 'matrix', 'matrix3d'],
 };
 

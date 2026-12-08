@@ -1,0 +1,158 @@
+<rml>
+<head>
+	<title>Toasts</title>
+	<meta name="folio-interactive" content="false"/>
+	<link type="text/template" href="/folio/lib/lib.rml"/>
+	<style>
+		/*
+		 * Notification toasts in the top right: achievements, pickups and messages. Each slides in,
+		 * stays for its own lifetime and slides out, the newest on top pushing the rest down. The game
+		 * caps how many are up at once and sends the oldest out early when a new one would pass it.
+		 *
+		 * The "toasts" model this expects:
+		 *
+		 *   Toasts  array  a fixed pool of slots, reused oldest first:
+		 *     Kind    string  "achievement", "pickup" or "message"
+		 *     Title   string  what is said: the achievement's name, the item, the message
+		 *     Count   string  "×3" on a pickup that has stacked, else empty
+		 *     Icon    string  an image source, empty for none
+		 *     State   string  "in" while up, "out" while leaving, empty while unused
+		 *     Row     int     place in the stack, 0 at the top
+		 *
+		 * The pool never changes length. A data-for row is bound to its index, so removing a finished
+		 * toast from the front would hand every younger toast's element to the one behind it, halfway
+		 * through its animation. A slot is only reused once it has left, so the change of State is
+		 * what restarts its entry. docs/tutorials/toasts.md fills the model.
+		 */
+		body
+		{
+			position: relative;
+			width: 100%;
+			height: 100%;
+			background-color: transparent;
+			pointer-events: none;
+			focus: none;
+		}
+
+		/* The top-right corner, inside the safe area. */
+		.toasts
+		{
+			position: absolute;
+			top: 5%;
+			right: 5%;
+			width: 21rem;
+		}
+
+		/* A row is a class rather than an inline transform, because only a class change transitions. */
+		.toasts-slot
+		{
+			position: absolute;
+			left: 0dp;
+			top: 0dp;
+			width: 100%;
+			transition: transform 0.2s cubic-out;
+		}
+		.toasts-slot.toasts-row1 { transform: translateY(4.1rem); }
+		.toasts-slot.toasts-row2 { transform: translateY(8.2rem); }
+		.toasts-slot.toasts-row3 { transform: translateY(12.3rem); }
+		.toasts-slot.toasts-row4 { transform: translateY(16.4rem); }
+		.toasts-slot.toasts-row5 { transform: translateY(20.5rem); }
+
+		/*
+		 * Slides rather than fades: opacity in RCSS multiplies into each element separately, so a
+		 * fading card shows its plate through its text. The base transform is the end of the slide
+		 * out, since an animation that ends falls back to the base style.
+		 */
+		.toasts-card
+		{
+			position: absolute;
+			top: 32dp;
+			left: 0dp;
+			width: 100%;
+			z-index: 200;
+			display: flex;
+			flex-direction: row;
+			justify-content: center;
+			align-items: center;
+			gap: 0.7rem;
+			box-sizing: border-box;
+			height: 3.6rem;
+			padding: 0rem 0.9rem;
+			border-width: 1dp;
+			border-radius: 10dp;
+			visibility: hidden;
+			transform: translateX(26rem);
+		}
+
+		/* The first 0.2 s hold still, so a slot reused from another row has moved before it shows. */
+		.toasts-card.toasts-in
+		{
+			visibility: visible;
+			transform: translateX(0rem);
+			animation: 0.45s cubic-out toast-in;
+		}
+
+		.toasts-card.toasts-out
+		{
+			visibility: visible;
+			animation: 0.22s cubic-in toast-out;
+		}
+
+		@keyframes toast-in
+		{
+			0%   { transform: translateX(26rem); }
+			45%  { transform: translateX(26rem); }
+			100% { transform: translateX(0rem); }
+		}
+
+		@keyframes toast-out
+		{
+			from { transform: translateX(0rem); }
+			to   { transform: translateX(26rem); }
+		}
+
+		.toasts-card.toasts-achievement { border-left-width: 4dp; }
+
+		.toasts-card img { flex: 0 0 auto; width: 2.4rem; height: 2.4rem; }
+
+		.toasts-card .toasts-text { flex: 1 1 0; }
+
+		.toasts-card .toasts-title
+		{
+			white-space: nowrap;
+			overflow: hidden;
+			text-overflow: ellipsis;
+		}
+
+		.toasts-card .toasts-count { flex: 0 0 auto; }
+
+		@media (theme: reduced-motion)
+		{
+			.toasts-slot { transition: none; }
+			.toasts-card.toasts-in, .toasts-card.toasts-out { animation: none; }
+			.toasts-card.toasts-out { visibility: hidden; }
+		}
+	</style>
+</head>
+
+<body data-model="toasts">
+	<div class="toasts">
+		<div class="toasts-slot" data-for="t : Toasts"
+			data-class-toasts-row1="t.Row == 1" data-class-toasts-row2="t.Row == 2" data-class-toasts-row3="t.Row == 3"
+			data-class-toasts-row4="t.Row == 4" data-class-toasts-row5="t.Row == 5">
+			<div class="toasts-card c-surface c-line"
+				data-class-toasts-in="t.State == 'in'"
+				data-class-toasts-out="t.State == 'out'"
+				data-class-toasts-achievement="t.Kind == 'achievement'"
+				data-class-c-line-accent="t.Kind == 'achievement'">
+				<img data-if="t.Icon != ''" data-attr-src="t.Icon" folio-hidden/>
+				<div class="toasts-text">
+					<div class="t-caption c-accent" data-if="t.Kind == 'achievement'" data-loc="toast_achievement">Achievement unlocked</div>
+					<div class="toasts-title t-label c-text" data-noloc folio-announce>{{ t.Title }}</div>
+				</div>
+				<span class="toasts-count t-label c-muted t-numeric" data-if="t.Count != ''" data-noloc>{{ t.Count }}</span>
+			</div>
+		</div>
+	</div>
+</body>
+</rml>

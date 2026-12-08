@@ -1,0 +1,246 @@
+<rml>
+<head>
+	<meta name="folio-interactive" content="false"/>
+	<link type="text/template" href="/folio/lib/lib.rml"/>
+	<style>
+		/*
+		 * A race HUD: position top-left, the lap counter and lap times top-right, a split against the
+		 * best lap that flashes green when ahead and red when behind, and a wrong-way warning.
+		 *
+		 * The "race" model this expects:
+		 *
+		 *   Position      int     place in the race, 1 is leading
+		 *   Racers        int     cars in the race
+		 *   Lap, Laps     int     the lap being driven, and how many there are
+		 *   LapTime       string  this lap so far: "1:02.481"
+		 *   BestLap       string  empty until a lap is finished
+		 *   Delta         string  the last split against the best lap, signed: "-0.412", "+0.238"
+		 *   bAhead        bool    the split is faster than the best: green, otherwise red
+		 *   bDeltaShown   bool    a split is up
+		 *   bDeltaFlip    bool    toggled at each split, which replays the flash
+		 *   bWrongWay     bool    driving against the course
+		 *
+		 * The game formats the times and decides when a split is shown and for how long.
+		 * docs/tutorials/race_hud.md fills the model.
+		 */
+		body {
+			position: relative;
+			width: 100%;
+			height: 100%;
+			background-color: transparent;
+			font-family: Inter;
+			pointer-events: none;
+			focus: none;
+		}
+
+		.race-hud-plate {
+			position: absolute;
+			border-radius: 10dp;
+			background-color: #0b0d12d0;
+			padding: 10dp 16dp;
+			color: #ffffff;
+		}
+
+		.race-hud-label {
+			font-size: 0.65rem;
+			font-weight: bold;
+			letter-spacing: 1.5dp;
+			line-height: 1.3;
+			color: #b4bac6;
+		}
+
+		.race-hud-place {
+			left: 5%;
+			top: 5%;
+		}
+		.race-hud-place-row { display: flex; flex-direction: row; align-items: baseline; }
+		.race-hud-place-value {
+			font-size: 3.2rem;
+			font-weight: 800;
+			line-height: 1;
+		}
+		.race-hud-place-of {
+			margin-left: 4dp;
+			font-size: 1.2rem;
+			font-weight: bold;
+			color: #b4bac6;
+		}
+
+		.race-hud-laps {
+			right: 5%;
+			top: 5%;
+			min-width: 220dp;
+		}
+		.race-hud-lap-row { display: flex; flex-direction: row; align-items: baseline; justify-content: space-between; }
+		.race-hud-lap-value { font-size: 2rem; font-weight: 800; line-height: 1.1; }
+		.race-hud-lap-of    { font-size: 1.1rem; font-weight: bold; color: #b4bac6; }
+		.race-hud-final {
+			margin-left: 10dp;
+			padding: 2dp 8dp;
+			border-radius: 4dp;
+			background-color: #f2c94c;
+			color: #14141a;
+			font-size: 0.65rem;
+			font-weight: bold;
+		}
+
+		.race-hud-times { margin-top: 8dp; }
+		.race-hud-time-row {
+			display: flex;
+			flex-direction: row;
+			justify-content: space-between;
+			align-items: baseline;
+			line-height: 1.5;
+		}
+		.race-hud-time {
+			font-family: Roboto Mono;
+			font-size: 1rem;
+			font-weight: bold;
+			margin-left: 16dp;
+		}
+		.race-hud-time.race-hud-best { color: #c9b8ff; }
+
+		/* Hangs under the lap plate. The sign carries ahead and behind as well as the colour. */
+		.race-hud-delta {
+			position: absolute;
+			right: 0;
+			top: 100%;
+			margin-top: 8dp;
+			padding: 4dp 12dp;
+			border-radius: 8dp;
+			font-family: Roboto Mono;
+			font-size: 1.25rem;
+			font-weight: bold;
+			color: #ffffff;
+			transform-origin: 100% 0%;
+		}
+		.race-hud-delta.race-hud-ahead  { background-color: #17683a; animation: 0.9s cubic-out delta-ahead; }
+		.race-hud-delta.race-hud-behind { background-color: #9c1f18; animation: 0.9s cubic-out delta-behind; }
+		/* An identical animation value does not restart, so the flipped half runs a millisecond longer. */
+		.race-hud-delta.race-hud-ahead.race-hud-flip  { animation: 0.901s cubic-out delta-ahead; }
+		.race-hud-delta.race-hud-behind.race-hud-flip { animation: 0.901s cubic-out delta-behind; }
+
+		/* Two flashes, then it settles on the last keyframe's colour, which is the base style. */
+		@keyframes delta-ahead {
+			0%   { background-color: #2e9a5a; transform: scale(1.3); }
+			25%  { background-color: #17683a; transform: scale(1); }
+			50%  { background-color: #2e9a5a; }
+			100% { background-color: #17683a; transform: scale(1); }
+		}
+		@keyframes delta-behind {
+			0%   { background-color: #d0392e; transform: scale(1.3); }
+			25%  { background-color: #9c1f18; transform: scale(1); }
+			50%  { background-color: #d0392e; }
+			100% { background-color: #9c1f18; transform: scale(1); }
+		}
+
+		.race-hud-wrong-way {
+			position: absolute;
+			left: 50%;
+			top: 22%;
+			width: 360dp;
+			margin-left: -180dp;
+			display: flex;
+			flex-direction: row;
+			align-items: center;
+			justify-content: center;
+			padding: 12dp 20dp;
+			border-radius: 12dp;
+			background-color: #b3261e;
+			animation: 0.5s sine-in-out infinite alternate wrong-way;
+		}
+		@keyframes wrong-way {
+			from { background-color: #b3261e; }
+			to   { background-color: #e8483c; }
+		}
+		@keyframes wrong-way-hc {
+			from { background-color: #8c1a13; }
+			to   { background-color: #a8241b; }
+		}
+		.race-hud-u-turn {
+			position: relative;
+			width: 40dp;
+			height: 40dp;
+			margin-right: 14dp;
+			flex: 0 0 auto;
+		}
+		.race-hud-u-turn path {
+			position: absolute;
+			display: block;
+			left: 0;
+			top: 0;
+			width: 40dp;
+			height: 40dp;
+			color: #ffffff;
+			path-width: 4dp;
+			path-cap: round;
+			path-join: round;
+		}
+		.race-hud-u-turn .race-hud-arrowhead { path-width: 0dp; path-fill: #ffffff; }
+		.race-hud-wrong-way-text {
+			font-size: 1.6rem;
+			font-weight: 800;
+			letter-spacing: 2dp;
+			color: #ffffff;
+		}
+
+		@media (theme: reduced-motion)
+		{
+			.race-hud-delta.race-hud-ahead, .race-hud-delta.race-hud-ahead.race-hud-flip   { animation: none; }
+			.race-hud-delta.race-hud-behind, .race-hud-delta.race-hud-behind.race-hud-flip { animation: none; }
+			.race-hud-wrong-way                        { animation: none; }
+		}
+
+		@media (theme: high-contrast)
+		{
+			.race-hud-plate                 { background-color: #000000f4; }
+			.race-hud-label, .race-hud-place-of, .race-hud-lap-of   { color: #e0e4ec; }
+			.race-hud-time.race-hud-best             { color: #e2d9ff; }
+			.race-hud-delta.race-hud-ahead           { background-color: #0d4d29; }
+			.race-hud-delta.race-hud-behind          { background-color: #7a1510; }
+			.race-hud-wrong-way             { background-color: #8c1a13; animation: 0.5s sine-in-out infinite alternate wrong-way-hc; }
+		}
+	</style>
+</head>
+
+<body data-model="race">
+	<div class="race-hud-plate race-hud-place">
+		<div class="race-hud-label" data-loc="race_position">POSITION</div>
+		<div class="race-hud-place-row">
+			<span class="race-hud-place-value" data-noloc>{{ Position }}</span>
+			<span class="race-hud-place-of" data-noloc>/{{ Racers }}</span>
+		</div>
+	</div>
+
+	<div class="race-hud-plate race-hud-laps">
+		<div class="race-hud-lap-row">
+			<span class="race-hud-label" data-loc="race_lap">LAP</span>
+			<span class="race-hud-final" data-if="Lap == Laps" data-loc="race_final_lap">FINAL LAP</span>
+		</div>
+		<div><span class="race-hud-lap-value" data-noloc>{{ Lap }}</span><span class="race-hud-lap-of" data-noloc>/{{ Laps }}</span></div>
+		<div class="race-hud-times">
+			<div class="race-hud-time-row">
+				<span class="race-hud-label" data-loc="race_time">TIME</span>
+				<span class="race-hud-time" data-noloc>{{ LapTime }}</span>
+			</div>
+			<div class="race-hud-time-row" data-if="BestLap != ''">
+				<span class="race-hud-label" data-loc="race_best">BEST</span>
+				<span class="race-hud-time race-hud-best" data-noloc>{{ BestLap }}</span>
+			</div>
+		</div>
+		<div class="race-hud-delta" data-noloc folio-announce
+			data-visible="bDeltaShown"
+			data-class-race-hud-ahead="bAhead"
+			data-class-race-hud-behind="!bAhead"
+			data-class-race-hud-flip="bDeltaFlip">{{ Delta }}</div>
+	</div>
+
+	<div class="race-hud-wrong-way" data-if="bWrongWay" folio-announce="assertive">
+		<div class="race-hud-u-turn" folio-hidden>
+			<path viewbox="0 0 40 40" d="M 28 34 L 28 16 A 8 8 0 0 0 12 16 L 12 24"/>
+			<path class="race-hud-arrowhead" viewbox="0 0 40 40" d="M 4.5 23 L 19.5 23 L 12 34 Z"/>
+		</div>
+		<span class="race-hud-wrong-way-text" data-loc="race_wrong_way">WRONG WAY</span>
+	</div>
+</body>
+</rml>

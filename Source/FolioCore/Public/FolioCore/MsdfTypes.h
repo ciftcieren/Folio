@@ -66,6 +66,12 @@ namespace Folio
 		Fill = 0,
 		Outline = 1,
 		Glow = 2,
+		/// A hinted glyph bitmap: coverage read straight from a single-channel page, with the blend
+		/// corrected for gamma by the text colour's luminance. The renderer sets this on the pages it
+		/// creates for CreateCoveragePage; no font effect produces it.
+		Coverage = 3,
+		/// The same coverage for a target that blends in linear light, where it needs no correction.
+		CoverageLinear = 4,
 	};
 
 	struct FMsdfEffectParams
@@ -94,6 +100,35 @@ namespace Folio
 		}
 		friend bool operator!=(const FMsdfEffectParams& A, const FMsdfEffectParams& B) { return !(A == B); }
 	};
+
+	/// The uniforms FolioMsdfShade (Shaders/Private/FolioMsdf.ush) takes for one page and effect.
+	///
+	/// Every renderer computes these the same way or text differs between them, so a host builds
+	/// them here rather than from the parameters itself.
+	struct FMsdfShaderParams
+	{
+		/// PxRange over the page size, unhalved: the shader applies the half itself.
+		float UnitRangeX = 0.0f;
+		float UnitRangeY = 0.0f;
+		/// The field value at the outline. msdfgen writes the edge at 0.5.
+		float Threshold = 0.5f;
+		/// EMsdfEffect as a float, which is how the shader branches on it.
+		float Mode = 0.0f;
+		float OffsetEm = 0.0f;
+		float SoftnessEm = 0.0f;
+	};
+
+	inline FMsdfShaderParams MakeMsdfShaderParams(const FMsdfAtlasParams& Atlas, FMsdfPoint PageSize,
+		const FMsdfEffectParams& Effect)
+	{
+		FMsdfShaderParams Params;
+		Params.UnitRangeX = PageSize.X > 0 ? float(Atlas.PxRange) / float(PageSize.X) : 0.0f;
+		Params.UnitRangeY = PageSize.Y > 0 ? float(Atlas.PxRange) / float(PageSize.Y) : 0.0f;
+		Params.Mode = float(int(Effect.Effect));
+		Params.OffsetEm = Effect.OffsetEm;
+		Params.SoftnessEm = Effect.SoftnessEm;
+		return Params;
+	}
 
 	/// One glyph or vector sprite in an atlas.
 	///

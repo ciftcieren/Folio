@@ -14,6 +14,8 @@ Non-zero exit means the document is not right.
 
 `uipreview` is the same layout engine the game runs, in a window that opens in half a second. It watches the files it loaded and re-renders on save.
 
+It is `bin/win64/uipreview.exe` in the Folio folder. The [download](download.md) includes it. In a checkout, build it with `./scripts/build.sh --target uipreview`. See [building](building.md).
+
 ```bash
 # Look at it.
 ./bin/win64/uipreview.exe UI/screens/settings.rml --root . --size 1920x1080
@@ -28,7 +30,17 @@ Non-zero exit means the document is not right.
 ./bin/win64/uipreview.exe UI/screens/settings.rml --root . --filmstrip out/ --filmstrip-frames 30
 ```
 
+To follow game data over time, give the filmstrip `--filmstrip-data frames.json`. It is a JSON array with one entry per frame, or `null` where nothing changes. Each entry names data models and the values to write into them before that frame, as the game would. Values you leave out keep what they had. `"@themes"` turns themes on and off, and `"@text-scale"` sets the text scale:
+
+```json
+[{"hud": {"Health": 80}}, null, {"hud": {"Health": 72}, "@themes": {"high-contrast": true}, "@text-scale": 1.5}]
+```
+
+`--filmstrip-start 600` runs 600 frames before writing the first, which lets you make a long capture in parts. Frames are named by their index from the document's first.
+
 `--root` is the project directory, and it makes `/UI/...` and `/folio/...` resolve. Getting it wrong is the most common reason nothing appears.
+
+To compare two screenshots pixel for pixel, take both with `--no-font-cache`. The glyph cache holds glyphs from the documents you opened before and packs them in a different order from one run to the next. A few text pixels can then differ by a level.
 
 **[Folio Studio](studio.md)** draws with the same renderer and shows which rule set each property.
 
@@ -49,8 +61,9 @@ Non-zero exit means the document is not right.
 | `--no-screen-effects` | Hides the layers marked `folio-screen-effect`. |
 | `--bake <SEL>=<FILE>` | Renders one element alone, on nothing, cropped to its box, as a PNG with alpha. Repeatable. Refuses a layer effect and names the `folio.Bake` line to use in the editor instead, since the two renderers draw those differently. See [performance](performance_profiling.md). |
 | `--text-speed 4`, `--instant-text` | How fast `<text>` types, and whether it types at all. Separate from reduced motion. |
+| `--draw-mode after-tonemap` | Draws with the colour of an After Tonemap world document instead of a screen document's. |
 | `--simulate deuteranopia` | Redraws captures, and re-runs the contrast pass, as that colour vision sees them. Also `protanopia`, `tritanopia`, `achromatopsia`. |
-| `--flash-check` | Renders `--filmstrip-frames` frames and reports flashing over three a second, a seizure risk and a certification question. |
+| `--flash-check` | Renders `--filmstrip-frames` frames and reports more than three flashes a second over part of the screen, with where and when. A seizure risk and a certification question. See [flashing](accessibility.md#flashing). |
 
 Before committing a screen:
 
@@ -92,6 +105,13 @@ Exit codes: `0` ok, `1` document errors, `2` usage, `3` init failure, `4` runtim
 
 **`./scripts/compare_renderers.sh`**: renders every document through *both* renderers and compares where each text line landed. This backs the claim that the preview lays out identically to the engine, not within a tolerance. Run it after touching anything in the text or layout path.
 
+With `--images` it compares the pictures instead, at 1280x720 and a dp ratio of 1. The engine draws each document on its game viewport with `folio.Screen.Shot`, and each pair is reported with its largest difference, its mean and the share of pixels more than `--tolerance` levels apart (4 by default). A document fails past `--allow` percent of pixels (0.5 by default). The pictures and a heat map of each pair are written to the project's `Saved/FolioCompare/images`. Run it after touching anything that draws: a shader, a filter, a layer.
+
+```bash
+./scripts/compare_renderers.sh --images
+./scripts/compare_renderers.sh --images --filter shadow --tolerance 6 --allow 1
+```
+
 **`./scripts/check_a11y.sh <dir>`**: every `.rml` under a directory, accessibility only, non-zero if anything is found.
 
 `./scripts/check_world_path.sh` is for anyone changing the renderer rather than a document: it catches a property the world-space path silently drops.
@@ -104,7 +124,7 @@ Exit codes: `0` ok, `1` document errors, `2` usage, `3` init failure, `4` runtim
 
 It reports max and mean difference for colour and for alpha **separately**, how many pixels are past the tolerance, and the box containing them. `--out` writes a heat map: black where the two agree, rising through red to white where they do not.
 
-**Across renderers, RGB never matches** (the preview does no sRGB conversion where Slate linearises vertex colour and applies display gamma), so do not gate on it. Where a glyph, a shadow or a mask puts its alpha is geometry, and geometry must match. `--gate rgba` is for two shots from the *same* renderer, where any difference is a regression.
+It gates on `rgb` by default. Use `--gate rgba` for two shots from the same renderer, where any difference is a regression. Use `--gate alpha` for two shots on a transparent ground, such as two `folio.Surface.Shot` pictures, to compare where the coverage lands.
 
 **It warns about one trap:** a document with an opaque background has the same alpha in every pixel, so `--gate alpha` compares nothing and passes whatever it is given. Compare on a transparent ground, or gate on `rgb`.
 
@@ -123,9 +143,7 @@ It reports max and mean difference for colour and for alpha **separately**, how 
 
 **Layout matches the engine exactly.** `compare_renderers.sh` proves it across every document the project ships.
 
-**Colour always differs from a screenshot of the game.** The preview does no sRGB conversion where Slate linearises vertex colour and applies display gamma. Judge colour in the engine.
-
-**The appearance of layer effects is not compared.** `box-shadow`, `filter`, `backdrop-filter` and `mask-image` are drawn in OpenGL here and replayed through RHI in the engine. Layout under an effect is still exact; a shadow's blur radius is not something the preview can promise.
+**Colour matches a screenshot of the game.** The preview draws with Slate's colour pipeline, so a screen document lands within a few levels out of 255 of the engine, layer effects included. `compare_renderers.sh --images` measures it. A blurred `box-shadow` and the edge of a blur still differ, and an In Scene or Surface world document's colour is the engine's to show; see [known gaps](known_gaps.md#renderer).
 
 ## In the engine
 
@@ -135,6 +153,7 @@ It reports max and mean difference for colour and for alpha **separately**, how 
 | `folio.ReloadTextures` | Pick up a re-baked atlas without reopening. Otherwise RmlUi caches a texture by path forever. |
 | `folio.Theme <name>` | Switch a theme live. |
 | `stat Folio` | What the UI costs. See **[performance](performance_profiling.md)**. |
+| `folio.Screen.Shot <document> <out.png>` | The document as the screen draws it, written to a PNG to compare with `uipreview --screenshot`. |
 | `folio.Font.Report` | Which faces are loaded and what they cost. |
 
 ## If something does nothing

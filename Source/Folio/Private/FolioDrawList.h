@@ -4,9 +4,9 @@
 #include "FolioRmlUi.h"
 #include "FolioUIShader.h"
 #include "Rendering/RenderingCommon.h"
+#include "Engine/Texture.h"
 #include "UObject/StrongObjectPtr.h"
 
-class UTexture;
 
 /**
  * One recorded draw, in the neutral form both replays read.
@@ -68,10 +68,13 @@ struct FFolioDraw
 class FFolioDrawList
 {
 public:
-	/** Records a triangle list. Positions are in the recording's own 2D space. */
+	/**
+	 * Records a triangle list. Positions are in the recording's own 2D space: each vertex plus the offset, then
+	 * through the transform when there is one.
+	 */
 	void AddTriangles(const TArray<FSlateVertex>& Vertices, const TArray<SlateIndex>& Indices,
 		UTexture* Texture, FVector2f Offset, bool bMasked, bool bMaskInverted, bool bTiles = false,
-		bool bStraightAlpha = false);
+		bool bStraightAlpha = false, const FSlateRenderTransform* Transform = nullptr);
 
 	/** The scissor applied to everything recorded from now on. An empty rect clears it. */
 	void SetScissor(const FIntRect& InScissor) { Scissor = InScissor; }
@@ -84,16 +87,16 @@ public:
 	 */
 	void AddField(const TArray<FSlateVertex>& Vertices, const TArray<SlateIndex>& Indices,
 		UTexture* Texture, FVector2f Offset, FVector4f Field, FVector4f Effect,
-		bool bMasked, bool bMaskInverted);
+		bool bMasked, bool bMaskInverted, const FSlateRenderTransform* Transform = nullptr);
 
 	/** The same, against a scissor of its own rather than the one currently set. */
 	void AddFieldAt(const TArray<FSlateVertex>& Vertices, const TArray<SlateIndex>& Indices,
 		UTexture* Texture, FVector2f Offset, FVector4f Field, FVector4f Effect,
-		bool bMasked, bool bMaskInverted, const FIntRect& InScissor);
+		bool bMasked, bool bMaskInverted, const FIntRect& InScissor, const FSlateRenderTransform* Transform = nullptr);
 
 	/** Records a clip mask operation, which every later draw tests against. */
 	void AddClipMask(Rml::ClipMaskOperation Operation, const TArray<FSlateVertex>& Vertices,
-		const TArray<SlateIndex>& Indices, FVector2f Offset);
+		const TArray<SlateIndex>& Indices, FVector2f Offset, const FSlateRenderTransform* Transform = nullptr);
 
 	/**
 	 * Whether a recorded colour is decoded from sRGB on the way in.
@@ -106,23 +109,54 @@ public:
 	void SetDecodeSrgb(const bool bDecode) { bDecodeSrgb = bDecode; }
 	bool ShouldDecodeSrgb() const { return bDecodeSrgb; }
 
-	void Reset() { Draws.Reset(); }
-	bool IsEmpty() const { return Draws.IsEmpty(); }
-	int32 Num() const { return Draws.Num(); }
+	/** Empties the list. Recycled draws stay, all of them waiting to be reused again. */
+	void Reset()
+	{
+		if (NumRecycled > 0)
+		{
+			NumRecycled = Draws.Num();
+		}
+		else
+		{
+			Draws.Reset();
+		}
+		NumUsed = 0;
+	}
 
-	const TArray<FFolioDraw>& GetDraws() const { return Draws; }
-	TArray<FFolioDraw>& GetDraws() { return Draws; }
+	/** Draws from a recording nobody reads any more, whose arrays the next draws reuse instead of allocating. */
+	void Recycle(TArray<FFolioDraw>&& Old);
+	bool IsEmpty() const { return Num() == 0; }
+	int32 Num() const { return NumRecycled > 0 ? NumUsed : Draws.Num(); }
+
+	const TArray<FFolioDraw>& GetDraws() const { TrimRecycled(); return Draws; }
+	TArray<FFolioDraw>& GetDraws() { TrimRecycled(); return Draws; }
 
 	/** Total triangles across every recorded draw, for reporting rather than for drawing. */
 	int32 CountTriangles() const;
 
-	/** Slate's vertex layout into the shader's, with the offset folded in. */
+	/** Slate's vertex layout into the shader's, with the offset and the transform, if any, folded in. */
 	static void Convert(const TArray<FSlateVertex>& Vertices, const TArray<SlateIndex>& Indices,
-		FVector2f Offset, bool bUnpremultiply, bool bDecodeSrgb, FFolioDraw& OutDraw);
+		FVector2f Offset, bool bUnpremultiply, bool bDecodeSrgb, FFolioDraw& OutDraw,
+		const FSlateRenderTransform* Transform = nullptr);
 
 private:
 	FIntRect Scissor = FIntRect(0, 0, 0, 0);
 
-	TArray<FFolioDraw> Draws;
+	/** With recycled draws in it, only the first NumUsed are this recording's; the rest are waiting to be reused. */
+	mutable TArray<FFolioDraw> Draws;
+	mutable int32 NumRecycled = 0;
+	int32 NumUsed = 0;
+
+	void TrimRecycled() const
+	{
+		if (NumRecycled > 0)
+		{
+			Draws.SetNum(NumUsed, EAllowShrinking::No);
+			NumRecycled = 0;
+		}
+	}
 	bool bDecodeSrgb = true;
+
+	/** A new draw at the end of the list, recycled when there is one to recycle. */
+	FFolioDraw& StartDraw();
 };

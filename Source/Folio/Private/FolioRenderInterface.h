@@ -1,7 +1,8 @@
 #pragma once
 
-#include "FolioGradient.h"
+#include "FolioCore/FolioGradient.h"
 
+#include "FolioCore/FolioEdgeSkirt.h"
 #include "FolioCore/FolioShaderEffects.h"
 #include "FolioColourShader.h"
 #include "FolioMaskShader.h"
@@ -47,6 +48,63 @@ public:
 		FIntPoint InContextSize, float InAlpha = 1.0f);
 
 	/**
+	 * What one document's paint handed to Slate, kept so an unchanged document can hand it over again
+	 * without RmlUi walking and drawing it. Owned by whoever paints the document.
+	 */
+	struct FPaintRecord
+	{
+		struct FOp
+		{
+			enum class EKind : uint8 { Verts, PushClip, PopClip } Kind = EKind::Verts;
+			FSlateResourceHandle Resource;
+			const FSlateShaderResourceProxy* Proxy = nullptr;
+			int32 LayerOffset = 0;
+			ESlateDrawEffect Effect = ESlateDrawEffect::None;
+			ESlateBatchDrawFlag Flags = ESlateBatchDrawFlag::None;
+			TArray<FSlateVertex> Vertices;
+			TArray<SlateIndex> Indices;
+			FSlateRect Clip;
+		};
+
+		TArray<FOp> Ops;
+		int32 MaxLayerOffset = 0;
+
+		/** What the paint depended on. A replay is only the same picture when all of it matches. */
+		uint64 Revision = 0;
+		uint64 TextureEpoch = 0;
+		/**
+		 * The revision the previous paint saw. A document still at it has gone a frame without updating and
+		 * is worth recording; one that updates every frame would only pay for copies it never hands over.
+		 */
+		uint64 LastPaintRevision = ~uint64(0);
+		FSlateRenderTransform Transform;
+		FIntPoint ContextSize = FIntPoint::ZeroValue;
+		float Alpha = 1.0f;
+		bool bValid = false;
+
+		void Reset()
+		{
+			Ops.Reset();
+			MaxLayerOffset = 0;
+			bValid = false;
+		}
+	};
+
+	/**
+	 * Records the Slate output of the frame BeginFrame opens into Record, alongside drawing it. The record
+	 * comes out invalid if the frame drew anything that cannot be handed over again: a layer composite or a
+	 * blur, whose targets are only good for this frame.
+	 */
+	void RecordPaint(FPaintRecord* Record, uint64 Revision);
+
+	/** Whether Record still shows what painting a document at this revision, geometry and alpha would. */
+	bool CanReplay(const FPaintRecord& Record, uint64 Revision, const FGeometry& InGeometry, FIntPoint InContextSize,
+		float InAlpha) const;
+
+	/** Hands a valid record to Slate again at LayerId. Returns the highest layer it used. */
+	int32 ReplayPaint(const FPaintRecord& Record, FSlateWindowElementList& OutElementList, int32 InLayerId) const;
+
+	/**
 	 * Records the following render calls into a draw list instead of drawing them.
 	 *
 	 * What a world-space document needs: the same geometry, in the same neutral form the layer path
@@ -58,7 +116,11 @@ public:
 	 * backdrop-filter are dropped rather than silently producing something wrong. That is the trade the
 	 * direct paths make, and it is why a document needing them uses a render target instead.
 	 */
-	void BeginRecording(FFolioDrawList& InDrawList, FIntPoint InContextSize);
+	/** bQuiet: a screen document trying the recording, which falls back on its own when it is lossy, so no warning. */
+	void BeginRecording(FFolioDrawList& InDrawList, FIntPoint InContextSize, bool bQuiet = false);
+
+	/** Whether the last recording left out something it cannot hold: a layer effect, a backdrop filter or a blur. */
+	bool WasRecordingLossy() const { return bRecordingLossy; }
 
 	/**
 	 * Renders the following calls into an offscreen target rather than to a screen or a recording.
@@ -95,6 +157,9 @@ public:
 		 * offsets rather than coordinates, so this is true there too and means nothing.
 		 */
 		bool bTiles = false;
+
+		/** A background's or border's antialiasing skirt, placed per draw under a transform that distorts it. */
+		std::vector<Folio::EdgeSkirt::FVertex> Skirt;
 	};
 
 	/** One glyph run, kept in the document's own space until there is a screen to put it on. */
@@ -218,8 +283,16 @@ public:
 	//
 	virtual Folio::FMsdfHandle CreateAtlasPage(Folio::FMsdfPoint Size, const Folio::FMsdfAtlasParams& Params) override;
 	virtual void UploadAtlasRegion(Folio::FMsdfHandle Page, Folio::FMsdfRect Region, const unsigned char* Rgba, int Stride) override;
+
+	/** A cleared distance-field page texture. Game thread. */
+	static UTexture2D* MakeAtlasTexture(FIntPoint Size);
+
+	/** Writes BGRA texels into a page and its mip, and takes ownership of Bgra. Game thread. */
+	static void WriteAtlasRegion(UTexture2D* Texture, Folio::FMsdfRect Region, uint8* Bgra);
 	virtual Folio::FMsdfHandle CreateEffectAlias(Folio::FMsdfHandle Page, const Folio::FMsdfEffectParams& Effect) override;
 	virtual void ReleaseAtlasHandle(Folio::FMsdfHandle Handle) override;
+	virtual Folio::FMsdfHandle CreateCoveragePage(Folio::FMsdfPoint Size) override;
+	virtual void UploadCoverageRegion(Folio::FMsdfHandle Page, Folio::FMsdfRect Region, const unsigned char* Coverage, int Stride) override;
 
 	virtual void EnableScissorRegion(bool bEnable) override;
 	virtual void SetScissorRegion(Rml::Rectanglei Region) override;
@@ -394,6 +467,16 @@ private:
 	/** Held for the frame, because Slate reads the textures after the last draw call is issued. */
 	TArray<FLayerComposite> LayerComposites;
 
+	/**
+	 * Composited targets of earlier documents, waiting to go back to the pool. Not before the next frame:
+	 * Slate draws this frame's composites after every document has rendered, and a target handed to a later
+	 * document now would be drawn over first.
+	 */
+	TArray<TPair<TStrongObjectPtr<class UTextureRenderTarget2D>, uint64>> CompositesToReturn;
+
+	/** Holds this document's composites for return, and returns those from an earlier frame. */
+	void RetireLayerComposites();
+
 	/** The 1x1 white texture itself, for the layer path, which draws without Slate. */
 	UTexture2D* GetWhiteTexture();
 
@@ -412,17 +495,20 @@ private:
 	 * Returns the compiled vertices untouched when there is no transform, so the common case copies
 	 * nothing. The offset comes back separately because a recording and a layer both take one.
 	 */
+	/** The transform a recorded draw folds into its vertices, so a transformed draw is not copied to place it first. */
+	const FSlateRenderTransform* RecordedTransform() const { return bHasTransform ? &RmlTransform : nullptr; }
+
 	const TArray<FSlateVertex>& PositionedVertices(const FCompiledGeometry& Compiled,
 		Rml::Vector2f Translation, FVector2f& OutOffset);
 
 	void DrawGeometry(const FCompiledGeometry& Compiled, Rml::Vector2f Translation,
 		const FSlateResourceHandle& Resource, const FVector2f UvScale, bool bStraightAlpha = false,
-		bool bTiles = false, bool bTextureStraightAlpha = false);
+		bool bTiles = false, bool bTextureStraightAlpha = false, FVector2f UvOrigin = FVector2f::ZeroVector);
 
 	/** The texture for a gradient at this size, generated on first use and cached. */
 	/** The baked gradient for a box size. Returns the record rather than the Slate handle alone, because
 	 *  the recording path needs the UTexture and the Slate path needs the handle. */
-	const FTexture* GetGradientTexture(Rml::CompiledShaderHandle Shader, FVector2f BoxSize);
+	const FTexture* GetGradientTexture(Rml::CompiledShaderHandle Shader, FVector2f BoxOrigin, FVector2f BoxSize);
 
 	Rml::TextureHandle GetTransparentTexture();
 
@@ -433,7 +519,7 @@ private:
 		Folio::FShaderEffect Effect;
 		/** The element box, in pixels, as RmlUi reported it when the shader was compiled. */
 		FIntPoint Dimensions = FIntPoint(1, 1);
-		/** One baked texture per box size the gradient is asked for. */
+		/** One baked texture per box size the gradient is asked for. A shader paints one geometry, so its box origin never changes. */
 		TMap<FIntPoint, Rml::TextureHandle> Baked;
 		/** For a gradient, the BakedGradients entries behind Baked, one use each. */
 		TArray<uint64> SharedBakes;
@@ -454,7 +540,7 @@ private:
 	TMap<uint64, FBakedGradient> BakedGradients;
 	/** Bakes no shader holds any more, oldest first. */
 	TArray<uint64> UnusedGradients;
-	static uint64 GradientKey(const Folio::FGradient& Gradient, FVector2f BoxSize, FIntPoint TextureSize);
+	static uint64 GradientKey(const Folio::FGradient& Gradient, FVector2f BoxOrigin, FVector2f BoxSize, FIntPoint TextureSize);
 	void ReleaseBakedGradient(uint64 Key);
 
 	/**
@@ -508,8 +594,12 @@ private:
 	    costs nothing. Null if the material asset is missing. */
 	FMsdfBinding* ResolveMsdfBinding(Rml::TextureHandle Handle);
 
-	/** Packs a binding into the layer shader's MsdfField and MsdfEffect. */
-	static void PackMsdfParameters(const FMsdfBinding& Binding, FVector4f& OutField, FVector4f& OutEffect);
+	/**
+	 * Packs a binding into the layer shader's MsdfField and MsdfEffect. bLinearTarget is for a target
+	 * that blends in linear light, where hinted coverage needs no gamma correction.
+	 */
+	static void PackMsdfParameters(const FMsdfBinding& Binding, FVector4f& OutField, FVector4f& OutEffect,
+		bool bLinearTarget = false);
 
 	TMap<Rml::TextureHandle, TUniquePtr<FMsdfBinding>> MsdfBindings;
 	/** Loaded once on the first field page. */
@@ -615,8 +705,32 @@ private:
 
 	Rml::TextureHandle TransparentTexture = 0;
 
+	bool bRecordingLossy = false;
+	bool bRecordingQuiet = false;
+
+	/** A screen recording's list while a layer is open: the layer is drawn as a surface's is, offscreen. */
+	FFolioDrawList* SuspendedDrawList = nullptr;
+
+	/** A screen recording's clip mask: whether later draws test it, which side, and how many masks it has set. */
+	bool bRecordMaskEnabled = false;
+	bool bRecordMaskInverted = false;
+	int32 RecordMaskSets = 0;
+
 	/** Reused every draw call so a frame of UI does not allocate per element. */
 	TArray<FSlateVertex> ScratchVertices;
+
+	/** The record the current frame is copied into, if any, and the Slate layer it started on. */
+	FPaintRecord* PaintRecording = nullptr;
+	int32 RecordingBaseLayer = 0;
+
+	/** Bumped whenever a texture is released, which a recorded draw may name. */
+	uint64 TextureEpoch = 0;
+
+	/** Adds a draw to the record, joining the previous one when Slate would batch them together anyway. */
+	void RecordVerts(const FSlateResourceHandle& Resource, ESlateDrawEffect Effect, ESlateBatchDrawFlag Flags,
+		const TArray<FSlateVertex>& Vertices, const TArray<SlateIndex>& Indices);
+	void RecordClip(bool bPush, const FSlateRect& Clip);
+	void SpoilRecording();
 
 	/**
 	 * A 1x1 white texture, for the geometry RmlUi draws with no texture of its own, which is
@@ -657,6 +771,8 @@ private:
 
 	bool bScissorEnabled = false;
 	bool bClipPushed = false;
+	/** The clip on Slate's stack while bClipPushed. */
+	FSlateRect PushedClip;
 	Rml::Rectanglei ScissorRegion;
 
 	/** RmlUi's current transform when it is affine, as Slate can express it. */
@@ -683,6 +799,24 @@ private:
 
 	/** Reused by ProjectGeometry, so a frame does not allocate per transformed element. */
 	FCompiledGeometry ProjectedScratch;
+
+	/** RmlUi's current transform as given, and whether it does more than translate. */
+	Rml::Matrix4f SkirtMatrix;
+	bool bDistorting = false;
+
+	/** Copies Source with its skirt placed for the current transform, so it stays a screen pixel wide. */
+	void WidenSkirt(const FCompiledGeometry& Source, Rml::Vector2f Translation, FCompiledGeometry& Out) const;
+
+	/** Reused by WidenSkirt. */
+	FCompiledGeometry WidenedScratch;
+
+	/**
+	 * A layer opened on Slate's path for a clip mask under a transform, which a clipping quad cannot follow.
+	 * Draws go into it with the mask as a stencil until the mask is turned off, then it composites to Slate.
+	 */
+	bool bClipLayerOpen = false;
+	void OpenClipLayer();
+	void CloseClipLayer();
 
 	uint64 NextHandle = 1;
 };

@@ -2,7 +2,7 @@
 
 A stack of spoken lines at the foot of the frame, newest at the bottom, each on its own clock.
 
-![Stacked captions from two speakers, the newest line brightest](https://github.com/user-attachments/assets/e57a2ac5-a5ba-4da9-a59a-bf414dd95e9c)
+![Stacked captions from two speakers and a sound, the newest line brightest](images/subtitles.png)
 
 It is the only arrangement that survives two people talking over each other. A few lines at a time, the newest bright and the ones above it dimmed, each leaving when it has had its say rather than when the next one arrives.
 
@@ -95,7 +95,7 @@ Opacity is inherited in RCSS, unlike CSS, and multiplied into premultiplied vert
 
 | | |
 |---|---|
-| Ageing a line | A quieter ground and quieter type. `.sub.old { background-color: ... }` |
+| Ageing a line | A quieter ground and quieter type. `.subtitles-line.subtitles-old { background-color: ... }` |
 | Taking one away | A transform. The recipe wipes with `scaleX`, from the edge the tick is on |
 
 `filter` would composite it properly but costs a render target every frame.
