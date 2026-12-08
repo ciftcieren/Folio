@@ -796,6 +796,16 @@ namespace Folio
 		{
 			const char32_t Codepoint = char32_t(*It);
 
+			// A control character (the line break a text field keeps in its lines) is no glyph: no face has one, so it
+			// was shaped as the face's .notdef and drawn as a box at every line's end. It joins no run, so it is
+			// neither drawn nor measured, as in RmlUi's own engine.
+			if (Codepoint < 0x20 || Codepoint == 0x7F)
+			{
+				Flush(It.get());
+				Face = nullptr;
+				continue;
+			}
+
 			// The face the document asked for answers for everything it has, and for everything
 			// no face has: a character nobody covers stays with the primary, so it is missing in
 			// one predictable way rather than differently wherever it appears.
