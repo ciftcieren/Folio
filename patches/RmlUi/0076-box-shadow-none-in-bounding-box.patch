@@ -1,0 +1,28 @@
+From: ORYO (fork-only)
+Subject: [PATCH] A box-shadow of none does not crash the bounding box
+
+The box-shadow parser stores none as an empty value with an unknown unit (PropertyParserBoxShadow), but
+ElementUtilities::GetBoundingBox read any local box-shadow as a BoxShadowList, checked only by an assert.
+An element with box-shadow: none and a filter (GetBoundingBox finds the filter's region) read an empty Variant
+as a list: an access violation in release builds (an ORYO chat bubble, whose theme sets box-shadow: none,
+fading in with filter: opacity()). ElementStyle already checks the type; this does the same.
+
+Stock RmlUi 6.2. Removable when upstream RmlUi checks the type here.
+---
+diff --git a/Source/Core/ElementUtilities.cpp b/Source/Core/ElementUtilities.cpp
+index 081644a9..34509e77 100644
+--- a/Source/Core/ElementUtilities.cpp
++++ b/Source/Core/ElementUtilities.cpp
+@@ -240,9 +240,10 @@ bool ElementUtilities::GetBoundingBox(Rectanglef& out_rectangle, Element* elemen
+ 		// Note: Does not currently include ink overflow due to filters, as that is handled manually in ElementEffects.
+ 		box_area = BoxArea::Border;
+ 
+-		if (const Property* p_box_shadow = element->GetLocalProperty(PropertyId::BoxShadow))
++		// 'box-shadow: none' is stored as an empty value with an unknown unit, not as an empty list.
++		const Property* p_box_shadow = element->GetLocalProperty(PropertyId::BoxShadow);
++		if (p_box_shadow && p_box_shadow->value.GetType() == Variant::BOXSHADOWLIST)
+ 		{
+-			RMLUI_ASSERT(p_box_shadow->value.GetType() == Variant::BOXSHADOWLIST);
+ 			const BoxShadowList& shadow_list = p_box_shadow->value.GetReference<BoxShadowList>();
+ 
+ 			for (const BoxShadow& shadow : shadow_list)
