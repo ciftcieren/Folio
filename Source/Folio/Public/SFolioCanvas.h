@@ -546,5 +546,9 @@ private:
 
 	/** Keys whose press a raw element took, so their release goes to it too. */
 	TSet<FKey> RawKeys;
+
+	/** Keys pressed while this canvas had focus. Only their releases are the document's; a release whose press went to the
+	    game goes back to the game. */
+	TSet<FKey> PressedKeys;
 	int32 LastMouseModifiers = 0;
 };

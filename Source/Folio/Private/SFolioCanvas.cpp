@@ -1151,6 +1151,7 @@ FReply SFolioCanvas::OnKeyDown(const FGeometry& MyGeometry, const FKeyEvent& Key
 	// a hover state, a caret position. Marked here rather than beside each Process call so a handler
 	// added later cannot forget.
 	MarkDirty(TEXT("key down"));
+	PressedKeys.Add(KeyEvent.GetKey());
 
 	Rml::Context* Context = Host.GetContext();
 	if (!Context)
@@ -1591,6 +1592,9 @@ void SFolioCanvas::KeepFocus()
 
 void SFolioCanvas::OnFocusLost(const FFocusEvent& FocusEvent)
 {
+	// A key still held goes to whatever has focus now, release and all.
+	PressedKeys.Reset();
+
 	// Input changes something by definition, even when RmlUi decides not to act on it: a focus ring,
 	// a hover state, a caret position. Marked here rather than beside each Process call so a handler
 	// added later cannot forget.
@@ -1685,6 +1689,14 @@ FReply SFolioCanvas::OnKeyUp(const FGeometry& MyGeometry, const FKeyEvent& KeyEv
 	// a hover state, a caret position. Marked here rather than beside each Process call so a handler
 	// added later cannot forget.
 	MarkDirty(TEXT("key up"));
+
+	// A release whose press went elsewhere goes back there: the key that opened a chat field is pressed in the game and
+	// released in the field it opened. Taken here, Enhanced Input kept the key held, so its next press was no press at
+	// all, and a movement key held while a field took focus kept the character walking.
+	if (PressedKeys.Remove(KeyEvent.GetKey()) == 0)
+	{
+		return FReply::Unhandled();
+	}
 
 	Rml::Context* Context = Host.GetContext();
 
