@@ -871,7 +871,7 @@ void FFolioRenderInterface::ReturnFieldToLayer(const FDeferredField& Field, cons
 
 	Layers.DrawFieldClipped(Field.Run.Vertices, Field.Run.Indices, Binding->Page->Texture.Get(),
 		FVector2f::ZeroVector, FieldParams, EffectParams,
-		Field.bScissored ? Field.Scissor : FIntRect(), DepthFromTop);
+		Field.bScissored ? &Field.Scissor : nullptr, DepthFromTop);
 }
 
 void FFolioRenderInterface::FlushCoveredFields(const FSlateRect& Bounds, const int32 DepthFromTop)
@@ -1520,7 +1520,7 @@ void FFolioRenderInterface::ApplyRecordedScissor()
 
 	if (!bScissorEnabled)
 	{
-		Recording->SetScissor(FIntRect());
+		Recording->ClearScissor();
 		return;
 	}
 

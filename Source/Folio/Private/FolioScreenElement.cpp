@@ -189,14 +189,11 @@ void Folio::PlaceDraws(TArray<FFolioDraw>& Draws, const FVector2f Scale, const F
 			}
 		}
 
-		if (Draw.Scissor.Area() > 0)
+		if (Draw.bScissored)
 		{
 			Draw.Scissor = FIntRect(
 				FMath::FloorToInt(Draw.Scissor.Min.X * Scale.X + Offset.X), FMath::FloorToInt(Draw.Scissor.Min.Y * Scale.Y + Offset.Y),
 				FMath::CeilToInt(Draw.Scissor.Max.X * Scale.X + Offset.X), FMath::CeilToInt(Draw.Scissor.Max.Y * Scale.Y + Offset.Y));
-			// An empty scissor means none at all, so one that scaled down to nothing keeps a pixel.
-			Draw.Scissor.Max.X = FMath::Max(Draw.Scissor.Max.X, Draw.Scissor.Min.X + 1);
-			Draw.Scissor.Max.Y = FMath::Max(Draw.Scissor.Max.Y, Draw.Scissor.Min.Y + 1);
 		}
 	}
 }

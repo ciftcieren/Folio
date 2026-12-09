@@ -228,6 +228,7 @@ bool FFolioLayerStack::PrintOf(const FLayer& Layer, const float BlurSigma,
 		State = HashValue(Draw.Field, State);
 		State = HashValue(Draw.Effect, State);
 		State = HashValue(Draw.Scissor, State);
+		State = HashValue(Draw.bScissored, State);
 		Print = HashValue(State, Print);
 		Print = HashBytes(Draw.Vertices, Print);
 		Print = HashBytes(Draw.Indices, Print);
@@ -514,7 +515,7 @@ void FFolioLayerStack::Prepare(FLayer& Layer, const float Margin, const bool bMa
 				continue;
 			}
 
-			if (Draw.Scissor.Area() > 0)
+			if (Draw.bScissored)
 			{
 				DrawMin = FVector2f::Max(DrawMin, FVector2f(Draw.Scissor.Min));
 				DrawMax = FVector2f::Min(DrawMax, FVector2f(Draw.Scissor.Max));
@@ -549,7 +550,7 @@ void FFolioLayerStack::Prepare(FLayer& Layer, const float Margin, const bool bMa
 				{
 					Vertex.Position -= Shift;
 				}
-				if (Draw.Scissor.Area() > 0)
+				if (Draw.bScissored)
 				{
 					Draw.Scissor -= Covered.Min;
 				}
@@ -867,7 +868,7 @@ void FFolioLayerStack::DrawField(const TArray<FSlateVertex>& Vertices, const TAr
 
 void FFolioLayerStack::DrawFieldClipped(const TArray<FSlateVertex>& Vertices, const TArray<SlateIndex>& Indices,
 	UTexture* Texture, const FVector2f Offset, const FVector4f Field, const FVector4f Effect,
-	const FIntRect& Scissor, const int32 DepthFromTop)
+	const FIntRect* Scissor, const int32 DepthFromTop)
 {
 	const int32 Index = Stack.Num() - 1 - DepthFromTop;
 	if (!Stack.IsValidIndex(Index) || Indices.Num() < 3 || !Texture)
@@ -1518,11 +1519,11 @@ void Folio::DrawRecorded(FRHICommandList& RHICmdList, const FFolioUIParameters& 
 		// case, since RmlUi sets the scissor to the context whenever nothing is clipping,
 		// and an empty intersection still has to be set: that draw is wholly outside its
 		// clip and turning the scissor off would draw the one thing meant to be hidden.
-		if (Draw.Scissor.Area() <= 0)
+		if (!Draw.bScissored)
 			{
 				Scissor = Whole;
 			}
-			const bool bWanted = bAlwaysScissor || (Draw.Scissor.Area() > 0 && Scissor != Whole);
+			const bool bWanted = bAlwaysScissor || (Draw.bScissored && Scissor != Whole);
 
 		if (bWanted || bScissored)
 		{

@@ -14,21 +14,27 @@
 
 #include <RmlUi/Core/Context.h>
 
-namespace FolioRecordedGradientClipTest
+namespace FolioRecordedClipTest
 {
-	/** A gradient box taller than the box that clips it, as a row in a scrolled list. Removed however the test leaves. */
+	/**
+	 * A list 40px tall clipping a gradient row 200px tall, and below the row, wholly out of the list, a `clip: always`
+	 * box with a filled child. Removed however the test leaves.
+	 */
 	struct FScopedClipDocument
 	{
 		FScopedClipDocument()
-			: Relative(TEXT("UI/folio_test_recorded_gradient_clip.rml"))
+			: Relative(TEXT("UI/folio_test_recorded_clip.rml"))
 			, Absolute(FPaths::ProjectDir() / Relative)
 		{
 			FFileHelper::SaveStringToFile(
 				TEXT("<rml>\n<head>\n<title>t</title>\n<style>\n")
 				TEXT("body { display: block; width: 320px; height: 240px; }\n")
-				TEXT("#clip { display: block; width: 100px; height: 40px; overflow: hidden; }\n")
+				TEXT("#list { display: block; width: 100px; height: 40px; overflow: hidden; }\n")
 				TEXT("#row { display: block; height: 200px; decorator: linear-gradient(180deg, #ff8000, #0080ff); }\n")
-				TEXT("</style>\n</head>\n<body>\n<div id=\"clip\"><div id=\"row\"></div></div>\n</body>\n</rml>\n"),
+				TEXT("#out { display: block; height: 20px; clip: always; }\n")
+				TEXT("#fill { display: block; height: 20px; background-color: #ff8000; }\n")
+				TEXT("</style>\n</head>\n<body>\n<div id=\"list\"><div id=\"row\"></div><div id=\"out\"><div id=\"fill\"></div></div></div>\n")
+				TEXT("</body>\n</rml>\n"),
 				*Absolute);
 		}
 
@@ -43,16 +49,17 @@ namespace FolioRecordedGradientClipTest
 }
 
 /**
- * A screen recording (folio.Paint.SingleElement) clips a gradient as Slate's per-draw path does. The recording built
- * the gradient's draw itself and appended it without the scissor, so a gradient-painted row in a scrolled list drew
- * whole, past its list's edges. Needs a renderer: skipped under -nullrhi.
+ * A screen recording (folio.Paint.SingleElement) clips as Slate's per-draw path does. Two defects drew a scrolled list
+ * whole: a gradient's draw was recorded without the scissor, and an empty scissor was read as none, while RmlUi gives a
+ * `clip: always` box wholly outside its list exactly that, the intersection of the two. Needs a renderer: skipped
+ * under -nullrhi.
  */
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FFolioRecordedGradientClipTest, "Folio.Paint.RecordedGradientIsClipped",
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FFolioRecordedClipTest, "Folio.Paint.RecordedClip",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
-bool FFolioRecordedGradientClipTest::RunTest(const FString&)
+bool FFolioRecordedClipTest::RunTest(const FString&)
 {
-	using namespace FolioRecordedGradientClipTest;
+	using namespace FolioRecordedClipTest;
 
 	if (!FFolioModule::IsAvailable() || !FFolioModule::Get().IsRmlInitialised())
 	{
@@ -82,17 +89,17 @@ bool FFolioRecordedGradientClipTest::RunTest(const FString&)
 	Context->Render();
 	Renderer->EndFrame();
 
-	const TArray<FFolioDraw>& Draws = List.GetDraws();
-	if (!TestTrue(TEXT("the gradient was recorded"), Draws.Num() > 0))
+	// The gradient row draws under the list's scissor; the fill under an empty one, which hides it.
+	int32 Rows = 0;
+	int32 Hidden = 0;
+	for (const FFolioDraw& Draw : List.GetDraws())
 	{
-		return false;
+		TestTrue(TEXT("every draw in the list is scissored"), Draw.bScissored);
+		Rows += Draw.Scissor == FIntRect(0, 0, 100, 40) ? 1 : 0;
+		Hidden += Draw.Scissor.Area() == 0 ? 1 : 0;
 	}
-
-	// Only the row draws, and it draws inside #clip: every draw carries the 100x40 scissor at the top left.
-	for (const FFolioDraw& Draw : Draws)
-	{
-		TestEqual(TEXT("the recorded gradient carries its clip's scissor"), Draw.Scissor, FIntRect(0, 0, 100, 40));
-	}
+	TestEqual(TEXT("the gradient row is recorded under the list's scissor"), Rows, 1);
+	TestEqual(TEXT("the box outside the list is recorded under an empty scissor"), Hidden, 1);
 	return true;
 }
 

@@ -43,7 +43,7 @@ struct FFolioDraw
 	FVector4f Effect = FVector4f::Zero();
 
 	/**
-	 * The scissor this draw is clipped to, in the recording's own space. Empty for none.
+	 * The scissor this draw is clipped to, in the recording's own space, when bScissored.
 	 *
 	 * `overflow: hidden` is a scissor, and the screen path hands it to Slate as a clip zone. A
 	 * recording has no Slate to hand it to, so it travels with the draw and is set on the command
@@ -51,6 +51,12 @@ struct FFolioDraw
 	 * which shows up as content spilling out of anything that scrolls.
 	 */
 	FIntRect Scissor = FIntRect(0, 0, 0, 0);
+
+	/**
+	 * Whether Scissor applies. Not read from an empty Scissor: RmlUi intersects nested clips, so a
+	 * `clip: always` box scrolled wholly out of its list clips to an empty rectangle, which draws nothing.
+	 */
+	bool bScissored = false;
 };
 
 /**
@@ -76,8 +82,9 @@ public:
 		UTexture* Texture, FVector2f Offset, bool bMasked, bool bMaskInverted, bool bTiles = false,
 		bool bStraightAlpha = false, const FSlateRenderTransform* Transform = nullptr);
 
-	/** The scissor applied to everything recorded from now on. An empty rect clears it. */
-	void SetScissor(const FIntRect& InScissor) { Scissor = InScissor; }
+	/** The scissor applied to everything recorded from now on. An empty rect clips everything away. */
+	void SetScissor(const FIntRect& InScissor) { Scissor = InScissor; bScissored = true; }
+	void ClearScissor() { bScissored = false; }
 
 	/**
 	 * Records a draw its caller built, such as a gradient whose texture coordinates it rescales, under the scissor
@@ -86,6 +93,7 @@ public:
 	void AddBuilt(FFolioDraw&& Draw)
 	{
 		Draw.Scissor = Scissor;
+		Draw.bScissored = bScissored;
 		GetDraws().Add(MoveTemp(Draw));
 	}
 
@@ -99,10 +107,10 @@ public:
 		UTexture* Texture, FVector2f Offset, FVector4f Field, FVector4f Effect,
 		bool bMasked, bool bMaskInverted, const FSlateRenderTransform* Transform = nullptr);
 
-	/** The same, against a scissor of its own rather than the one currently set. */
+	/** The same, against a scissor of its own rather than the one currently set; null for none. */
 	void AddFieldAt(const TArray<FSlateVertex>& Vertices, const TArray<SlateIndex>& Indices,
 		UTexture* Texture, FVector2f Offset, FVector4f Field, FVector4f Effect,
-		bool bMasked, bool bMaskInverted, const FIntRect& InScissor, const FSlateRenderTransform* Transform = nullptr);
+		bool bMasked, bool bMaskInverted, const FIntRect* InScissor, const FSlateRenderTransform* Transform = nullptr);
 
 	/** Records a clip mask operation, which every later draw tests against. */
 	void AddClipMask(Rml::ClipMaskOperation Operation, const TArray<FSlateVertex>& Vertices,
@@ -151,6 +159,7 @@ public:
 
 private:
 	FIntRect Scissor = FIntRect(0, 0, 0, 0);
+	bool bScissored = false;
 
 	/** With recycled draws in it, only the first NumUsed are this recording's; the rest are waiting to be reused. */
 	mutable TArray<FFolioDraw> Draws;

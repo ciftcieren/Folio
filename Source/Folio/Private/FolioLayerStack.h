@@ -131,7 +131,7 @@ public:
 	 * into, which is where text that composite is going to cover belongs.
 	 */
 	void DrawFieldClipped(const TArray<FSlateVertex>& Vertices, const TArray<SlateIndex>& Indices,
-		UTexture* Texture, FVector2f Offset, FVector4f Field, FVector4f Effect, const FIntRect& Scissor,
+		UTexture* Texture, FVector2f Offset, FVector4f Field, FVector4f Effect, const FIntRect* Scissor,
 		int32 DepthFromTop = 0);
 
 	/**

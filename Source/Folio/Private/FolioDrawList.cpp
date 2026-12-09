@@ -99,6 +99,7 @@ FFolioDraw& FFolioDrawList::StartDraw()
 	Draw.Field = FVector4f::Zero();
 	Draw.Effect = FVector4f::Zero();
 	Draw.Scissor = FIntRect(0, 0, 0, 0);
+	Draw.bScissored = false;
 	return Draw;
 }
 
@@ -134,6 +135,7 @@ void FFolioDrawList::AddTriangles(const TArray<FSlateVertex>& Vertices, const TA
 	Convert(Vertices, Indices, Offset, /*bUnpremultiply*/ false, bDecodeSrgb, Draw, Transform);
 
 	Draw.Scissor = Scissor;
+	Draw.bScissored = bScissored;
 }
 
 void FFolioDrawList::AddField(const TArray<FSlateVertex>& Vertices, const TArray<SlateIndex>& Indices,
@@ -142,12 +144,12 @@ void FFolioDrawList::AddField(const TArray<FSlateVertex>& Vertices, const TArray
 {
 	TRACE_CPUPROFILER_EVENT_SCOPE(FolioDrawList_AddField);
 
-	AddFieldAt(Vertices, Indices, Texture, Offset, Field, Effect, bMasked, bMaskInverted, Scissor, Transform);
+	AddFieldAt(Vertices, Indices, Texture, Offset, Field, Effect, bMasked, bMaskInverted, bScissored ? &Scissor : nullptr, Transform);
 }
 
 void FFolioDrawList::AddFieldAt(const TArray<FSlateVertex>& Vertices, const TArray<SlateIndex>& Indices,
 	UTexture* Texture, const FVector2f Offset, const FVector4f Field, const FVector4f Effect,
-	const bool bMasked, const bool bMaskInverted, const FIntRect& InScissor, const FSlateRenderTransform* Transform)
+	const bool bMasked, const bool bMaskInverted, const FIntRect* InScissor, const FSlateRenderTransform* Transform)
 {
 	if (Indices.Num() < 3 || !Texture)
 	{
@@ -163,7 +165,8 @@ void FFolioDrawList::AddFieldAt(const TArray<FSlateVertex>& Vertices, const TArr
 	Draw.Effect = Effect;
 	Convert(Vertices, Indices, Offset, /*bUnpremultiply*/ true, bDecodeSrgb, Draw, Transform);
 
-	Draw.Scissor = InScissor;
+	Draw.bScissored = InScissor != nullptr;
+	Draw.Scissor = InScissor ? *InScissor : FIntRect(0, 0, 0, 0);
 }
 
 void FFolioDrawList::AddClipMask(const Rml::ClipMaskOperation Operation,
@@ -197,6 +200,7 @@ void FFolioDrawList::AddClipMask(const Rml::ClipMaskOperation Operation,
 
 	Convert(Vertices, Indices, Offset, /*bUnpremultiply*/ false, bDecodeSrgb, Draw, Transform);
 	Draw.Scissor = Scissor;
+	Draw.bScissored = bScissored;
 }
 
 int32 FFolioDrawList::CountTriangles() const
