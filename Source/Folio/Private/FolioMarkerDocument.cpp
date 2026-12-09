@@ -353,11 +353,10 @@ bool UFolioMarkerDocument::Project(float& OutOpacity)
 	}
 	const FSceneViewProjectionData& Projection = *CachedProjection;
 
-	const FVector ProjectionPoint = Location + WorldOffset;
 	const FIntRect ViewRect = Projection.GetConstrainedViewRect();
 
 	FVector2D Screen = FVector2D::ZeroVector;
-	const bool bInFront = ULocalPlayer::GetPixelPoint(Projection, ProjectionPoint, Screen);
+	const bool bInFront = ULocalPlayer::GetPixelPoint(Projection, Location, Screen);
 	if (!bInFront)
 	{
 		// Behind the camera the projection mirrors about the view's far corner, measured from the
@@ -365,7 +364,7 @@ bool UFolioMarkerDocument::Project(float& OutOpacity)
 		// itself is what keeps a marker behind you pinned to the edge on its own side.
 		Screen += FVector2D(ViewRect.Min);
 	}
-	else if (!Controller->PostProcessWorldToScreen(ProjectionPoint, Screen, false))
+	else if (!Controller->PostProcessWorldToScreen(Location, Screen, false))
 	{
 		return false;
 	}
