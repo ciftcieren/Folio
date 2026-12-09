@@ -1459,6 +1459,29 @@ void Folio::DrawRecorded(FRHICommandList& RHICmdList, const FFolioUIParameters& 
 			}
 		}
 
+		// Keep mask reference progression even when its shape covers no pixels. Empty clips can lie outside the
+		// viewport and must be skipped before rounding, which could otherwise give them a one-pixel extent.
+		FIntRect Scissor = Whole;
+		if (Draw.bScissored)
+		{
+			if (Draw.Scissor.Width() <= 0 || Draw.Scissor.Height() <= 0)
+			{
+				continue;
+			}
+
+			// Transform the recorded clip to target pixels and intersect it with the active viewport.
+			Scissor = FIntRect(
+				FMath::FloorToInt(Draw.Scissor.Min.X * Ratio.X + ScissorOffset.X),
+				FMath::FloorToInt(Draw.Scissor.Min.Y * Ratio.Y + ScissorOffset.Y),
+				FMath::CeilToInt(Draw.Scissor.Max.X * Ratio.X + ScissorOffset.X),
+				FMath::CeilToInt(Draw.Scissor.Max.Y * Ratio.Y + ScissorOffset.Y));
+			Scissor.Clip(Whole);
+			if (Scissor.Width() <= 0 || Scissor.Height() <= 0)
+			{
+				continue;
+			}
+		}
+
 		{
 			SCOPE_CYCLE_COUNTER(STAT_FolioLayerState);
 			SetGraphicsPipelineState(RHICmdList, State, DrawStencilRef);
@@ -1498,33 +1521,7 @@ void Folio::DrawRecorded(FRHICommandList& RHICmdList, const FFolioUIParameters& 
 			SetShaderParameters(RHICmdList, PixelShader, PixelShader.GetPixelShader(), PassParameters);
 		}
 
-		// `overflow: hidden`, which the screen path gives to Slate as a clip zone and a
-		// recording has to carry itself. Clamped to the layer, because RmlUi's scissor is
-		// against the whole context and a layer is only as big as the element that wanted
-		// it - and the RHI rejects a rectangle reaching past its viewport.
-		// Into the target's pixels. The scissor arrives in the space the geometry was
-		// recorded in, and the vertex shader scales that space onto the target, so a
-		// target that is not the same size scales the rectangle by the same ratio.
-		FIntRect Scissor(
-			FMath::FloorToInt(Draw.Scissor.Min.X * Ratio.X + ScissorOffset.X),
-			FMath::FloorToInt(Draw.Scissor.Min.Y * Ratio.Y + ScissorOffset.Y),
-			FMath::CeilToInt(Draw.Scissor.Max.X * Ratio.X + ScissorOffset.X),
-			FMath::CeilToInt(Draw.Scissor.Max.Y * Ratio.Y + ScissorOffset.Y));
-
-		Scissor.Clip(Whole);
-		Scissor.Max.X = FMath::Max(Scissor.Min.X, Scissor.Max.X);
-		Scissor.Max.Y = FMath::Max(Scissor.Min.Y, Scissor.Max.Y);
-
-		// A rectangle covering the whole layer is left to the viewport. It is the common
-		// case, since RmlUi sets the scissor to the context whenever nothing is clipping,
-		// and an empty intersection still has to be set: that draw is wholly outside its
-		// clip and turning the scissor off would draw the one thing meant to be hidden.
-		if (!Draw.bScissored)
-			{
-				Scissor = Whole;
-			}
-			const bool bWanted = bAlwaysScissor || (Draw.bScissored && Scissor != Whole);
-
+		const bool bWanted = bAlwaysScissor || (Draw.bScissored && Scissor != Whole);
 		if (bWanted || bScissored)
 		{
 			RHICmdList.SetScissorRect(bWanted, Scissor.Min.X, Scissor.Min.Y,

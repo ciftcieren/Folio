@@ -5,12 +5,16 @@
 #include "FolioDrawList.h"
 #include "FolioModule.h"
 #include "FolioRenderInterface.h"
+#include "FolioScreenElement.h"
 #include "SFolioCanvas.h"
 
+#include "Engine/TextureRenderTarget2D.h"
 #include "Framework/Application/SlateApplication.h"
 #include "HAL/FileManager.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
+#include "RenderingThread.h"
+#include "Slate/WidgetRenderer.h"
 
 #include <RmlUi/Core/Context.h>
 
@@ -18,7 +22,7 @@ namespace FolioRecordedClipTest
 {
 	/**
 	 * A list 40px tall clipping a gradient row 200px tall, and below the row, wholly out of the list, a `clip: always`
-	 * box with a filled child. Removed however the test leaves.
+	 * box with a filled child. The viewport is shorter than the hidden box's offset.
 	 */
 	struct FScopedClipDocument
 	{
@@ -73,9 +77,10 @@ bool FFolioRecordedClipTest::RunTest(const FString&)
 	}
 
 	const FScopedClipDocument Doc;
-	const TSharedRef<SFolioCanvas> Canvas = SNew(SFolioCanvas).DesiredSize(FVector2D(320.0, 240.0));
+	const FVector2D Size(320.0, 160.0);
+	const TSharedRef<SFolioCanvas> Canvas = SNew(SFolioCanvas).DesiredSize(Size);
 	Canvas->LoadDocument(Doc.Relative);
-	Canvas->Tick(FGeometry::MakeRoot(FVector2D(320.0, 240.0), FSlateLayoutTransform()), 0.0, 0.0f);
+	Canvas->Tick(FGeometry::MakeRoot(Size, FSlateLayoutTransform()), 0.0, 0.0f);
 
 	FFolioRenderInterface* Renderer = FFolioModule::Get().GetRenderInterface();
 	Rml::Context* Context = Canvas->GetContext();
@@ -85,21 +90,32 @@ bool FFolioRecordedClipTest::RunTest(const FString&)
 	}
 
 	FFolioDrawList List;
-	Renderer->BeginRecording(List, FIntPoint(320, 240), /*bQuiet*/ true);
+	Renderer->BeginRecording(List, FIntPoint(320, 160), /*bQuiet*/ true);
 	Context->Render();
 	Renderer->EndFrame();
 
 	// The gradient row draws under the list's scissor; the fill under an empty one, which hides it.
 	int32 Rows = 0;
 	int32 Hidden = 0;
+	int32 OutsideViewport = 0;
 	for (const FFolioDraw& Draw : List.GetDraws())
 	{
 		TestTrue(TEXT("every draw in the list is scissored"), Draw.bScissored);
 		Rows += Draw.Scissor == FIntRect(0, 0, 100, 40) ? 1 : 0;
 		Hidden += Draw.Scissor.Area() == 0 ? 1 : 0;
+		OutsideViewport += Draw.Scissor.Width() > 0 && Draw.Scissor.Height() == 0 && Draw.Scissor.Min.Y > Size.Y ? 1 : 0;
 	}
 	TestEqual(TEXT("the gradient row is recorded under the list's scissor"), Rows, 1);
 	TestEqual(TEXT("the box outside the list is recorded under an empty scissor"), Hidden, 1);
+	TestEqual(TEXT("the zero-height scissor starts beyond the viewport"), OutsideViewport, 1);
+
+	if (TestTrue(TEXT("the recorded screen path is enabled"), Folio::IsSingleElementEnabled()))
+	{
+		FWidgetRenderer WidgetRenderer(true, true);
+		UTextureRenderTarget2D* Target = FWidgetRenderer::CreateTargetFor(Size, TF_Bilinear, true);
+		WidgetRenderer.DrawWidget(Target, Canvas, Size, 0.0f);
+		FlushRenderingCommands();
+	}
 	return true;
 }
 

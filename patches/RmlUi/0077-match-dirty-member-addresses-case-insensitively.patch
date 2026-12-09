@@ -1,0 +1,43 @@
+From: ORYO
+Subject: [PATCH] Data models: match nested dirty addresses case-insensitively
+
+    Folio's Unreal binding reads reflected members case-insensitively because
+    non-editor FNames can change their spelling. Use the same comparison for
+    nested dirty addresses so changing a member still updates its views.
+    Model variables and array indexes keep their exact matching.
+
+diff --git a/Source/Core/DataView.cpp b/Source/Core/DataView.cpp
+--- a/Source/Core/DataView.cpp
++++ b/Source/Core/DataView.cpp
+@@ -1,6 +1,7 @@
+ #include "DataView.h"
+ #include "../../Include/RmlUi/Core/Element.h"
+ #include "../../Include/RmlUi/Core/Profiling.h"
++#include "../../Include/RmlUi/Core/StringUtilities.h"
+ #include <algorithm>
+ #include <string>
+ 
+@@ -51,19 +52,17 @@
+ 		return address.size() >= 2 && address[1].index >= 0 && address[1].name.empty();
+ 	}
+ 
+-	bool EntriesMatch(const DataAddressEntry& a, const DataAddressEntry& b)
+-	{
+-		return a.index == b.index && a.name == b.name;
+-	}
+-
+ 	// One address reads the other's value when either is a prefix of the other. The first 'known' entries are already
+ 	// known to match.
+ 	bool AddressesOverlap(const DataAddress& a, const DataAddress& b, size_t known = 0)
+ 	{
+ 		const size_t common = Math::Min(a.size(), b.size());
+ 		for (size_t i = known; i < common; i++)
+-			if (!EntriesMatch(a[i], b[i]))
++		{
++			if (a[i].index != b[i].index ||
++				(a[i].name != b[i].name && (i == 0 || !StringUtilities::StringCompareCaseInsensitive(a[i].name, b[i].name))))
+ 				return false;
++		}
+ 		return true;
+ 	}
+ } // namespace

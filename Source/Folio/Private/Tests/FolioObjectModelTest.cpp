@@ -210,6 +210,22 @@ bool FFolioArrayModelTest::RunTest(const FString&)
 	Plain->Party[1].Health = 0.25f;
 	TestFalse(TEXT("writing the same value is not a change"), Bridge.Tick());
 
+	// Use an alternate spelling to reproduce a packaged FName casing mismatch in the editor.
+	Rml::ElementDocument* Document = Scope.Context->LoadDocumentFromMemory(
+		"<rml><body data-model=\"party\"><div data-for=\"p : Party\" data-attr-id=\"'row-' + p.nAME\"></div></body></rml>");
+	if (!TestNotNull(TEXT("document"), Document))
+	{
+		return false;
+	}
+	Scope.Context->Update();
+	TestNotNull(TEXT("initial mixed-case row lookup"), Document->GetElementById("row-Hicks"));
+	Plain->Party[1].Name = TEXT("Vasquez");
+	TestTrue(TEXT("reusing the row changes its name"), Bridge.Tick());
+	Scope.Context->Update();
+	TestNotNull(TEXT("a reflected change invalidates the mixed-case binding"), Document->GetElementById("row-Vasquez"));
+	TestNull(TEXT("the DOM releases the replaced id"), Document->GetElementById("row-Hicks"));
+	Document->Close();
+
 	Plain->Party.RemoveAt(0);
 	TestTrue(TEXT("a removed element is a change"), Bridge.Tick());
 
