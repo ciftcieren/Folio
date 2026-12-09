@@ -1275,13 +1275,12 @@ FReply SFolioCanvas::OnMouseWheel(const FGeometry& MyGeometry, const FPointerEve
 	const bool bHandled = !Context->ProcessMouseWheel(-MouseEvent.GetWheelDelta(),
 		Folio::ToRmlModifiers(MouseEvent.GetModifierKeys()));
 
-	// Over the document's content the wheel is kept even when nothing scrolled: a list scrolled to its end must not
-	// pass the next notch to the game (a camera zoom behind the menu). Over the bare body, which a full-screen
-	// document has everywhere else, it still goes on to the game. The same with pass-through: there the body takes no
-	// pointer (pointer-events: none), so empty space hovers nothing and the notch goes on.
-	const Rml::Element* Hover = Context->GetHoverElement();
-	const bool bOverContent = Hover && Hover != Context->GetRootElement() && Hover != Hover->GetOwnerDocument();
-	return bHandled || bOverContent ? FReply::Handled() : FReply::Unhandled();
+	if (bPassThroughEmptySpace)
+	{
+		return bHandled || Context->IsMouseInteracting() ? FReply::Handled() : FReply::Unhandled();
+	}
+
+	return bHandled ? FReply::Handled() : FReply::Unhandled();
 }
 
 void SFolioCanvas::OnMouseLeave(const FPointerEvent& MouseEvent)
