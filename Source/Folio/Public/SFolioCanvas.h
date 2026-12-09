@@ -524,6 +524,8 @@ private:
 
 	/** folio.Paint.SingleElement: the document as one Slate element drawn on the render thread, and what it was drawn for. */
 	mutable TSharedPtr<class ICustomSlateElement, ESPMode::ThreadSafe> ScreenElement;
+	/** Drops ScreenElement, held a few frames more for the frames the render thread may still be drawing it in. */
+	void LetGoOfScreenElement() const;
 	mutable uint64 ScreenRevision = 0;
 	mutable FSlateRenderTransform ScreenTransform;
 	mutable FSlateRect ScreenClip;

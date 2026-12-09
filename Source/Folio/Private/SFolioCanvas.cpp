@@ -183,6 +183,7 @@ SFolioCanvas::~SFolioCanvas()
 	LiveCanvases.RemoveSingleSwap(this);
 	FFolioModule::Get().OnInputDeviceChanged().Remove(DeviceChanged);
 	Sounds.Detach();
+	LetGoOfScreenElement();
 	Host.Destroy();
 }
 
@@ -1044,11 +1045,12 @@ bool SFolioCanvas::PaintSingleElement(const FGeometry& Paint, const FSlateRect& 
 			{
 				ScreenUnsupportedDocument = Document;
 			}
-			ScreenElement.Reset();
+			LetGoOfScreenElement();
 			return false;
 		}
 		ScreenLossyCount = 0;
 
+		LetGoOfScreenElement();
 		ScreenElement = MakeShared<Folio::FScreenElement, ESPMode::ThreadSafe>(
 			TArray<Folio::FScreenDrawsPtr>{ MakeShared<TArray<FFolioDraw>, ESPMode::ThreadSafe>(MoveTemp(List.GetDraws())) },
 			FVector2f(A, D), FVector2f(ToWindow.GetTranslation()), CullingRect);
@@ -1061,6 +1063,18 @@ bool SFolioCanvas::PaintSingleElement(const FGeometry& Paint, const FSlateRect& 
 	Folio::HoldScreenElement(StaticCastSharedPtr<Folio::FScreenElement>(ScreenElement));
 	FSlateDrawElement::MakeCustom(OutDrawElements, LayerId, ScreenElement);
 	return true;
+}
+
+void SFolioCanvas::LetGoOfScreenElement() const
+{
+	// The hold a paint gives can have run out long before: under an invalidation root Slate draws the cached element
+	// every frame without painting the canvas. The frames already sent may still draw it on the render thread, and its
+	// draws are read there by address, so it is held again from now rather than freed here.
+	if (ScreenElement.IsValid())
+	{
+		Folio::HoldScreenElement(StaticCastSharedPtr<Folio::FScreenElement>(ScreenElement));
+		ScreenElement.Reset();
+	}
 }
 
 //
