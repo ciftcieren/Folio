@@ -11,8 +11,6 @@
 
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
-#include <RmlUi/Core/PropertyDictionary.h>
-#include <RmlUi/Core/StyleSheetSpecification.h>
 #include <RmlUi/Core/Transform.h>
 #include <RmlUi/Core/TransformPrimitive.h>
 
@@ -250,73 +248,6 @@ bool UFolioWidget::BindViewModel(const FString& ModelName, UObject* Source, cons
 		Canvas->LoadDocument(DocumentPath);
 	}
 
-	return true;
-}
-
-namespace FolioWidgetAnimation
-{
-	/** Property Name's value Value, parsed as a stylesheet would; false if it does not parse. */
-	bool Parse(const Rml::String& Name, const FString& Value, Rml::Property& Out)
-	{
-		Rml::PropertyDictionary Dictionary;
-		if (!Rml::StyleSheetSpecification::ParsePropertyDeclaration(Dictionary, Name, Folio::ToRmlString(Value)))
-		{
-			return false;
-		}
-		const Rml::PropertyId Id = Rml::StyleSheetSpecification::GetPropertyId(Name);
-		const Rml::Property* Parsed = Dictionary.GetProperty(Id);
-		if (!Parsed)
-		{
-			return false;
-		}
-		Out = *Parsed;
-		return true;
-	}
-}
-
-bool UFolioWidget::LoopElementProperty(const FString& ElementId, const FString& Property, const FString& From, const FString& To, const float MoveSeconds,
-	const float HoldSeconds)
-{
-	FOLIO_RML_SCOPE();
-
-	Rml::ElementDocument* Document = Canvas.IsValid() ? Canvas->GetDocument() : nullptr;
-	Rml::Element* Element = Document ? Document->GetElementById(Folio::ToRmlString(ElementId)) : nullptr;
-	const Rml::String Name = Folio::ToRmlString(Property);
-	Rml::Property Start;
-	Rml::Property End;
-	if (!Element || !FolioWidgetAnimation::Parse(Name, From, Start) || !FolioWidgetAnimation::Parse(Name, To, End))
-	{
-		return false;
-	}
-
-	// Held at From, moved to To, held there; played forwards and backwards without end, so it holds at both ends.
-	const float Hold = FMath::Max(HoldSeconds, 0.01f);
-	if (!Element->Animate(Name, Start, Hold, Rml::Tween{}, -1, true, 0.0f, &Start))
-	{
-		return false;
-	}
-	Element->AddAnimationKey(Name, End, FMath::Max(MoveSeconds, 0.01f), Rml::Tween(Rml::Tween::Sine, Rml::Tween::InOut));
-	Element->AddAnimationKey(Name, End, Hold);
-	Canvas->MarkDirty(TEXT("element animation"));
-	return true;
-}
-
-bool UFolioWidget::StopElementProperty(const FString& ElementId, const FString& Property, const FString& Value)
-{
-	FOLIO_RML_SCOPE();
-
-	Rml::ElementDocument* Document = Canvas.IsValid() ? Canvas->GetDocument() : nullptr;
-	Rml::Element* Element = Document ? Document->GetElementById(Folio::ToRmlString(ElementId)) : nullptr;
-	const Rml::String Name = Folio::ToRmlString(Property);
-	Rml::Property End;
-	if (!Element || !FolioWidgetAnimation::Parse(Name, Value, End))
-	{
-		return false;
-	}
-
-	// An animation of the same property replaces the running one; this one is over in a frame.
-	Element->Animate(Name, End, 0.001f, Rml::Tween{}, 1, false, 0.0f, &End);
-	Canvas->MarkDirty(TEXT("element animation"));
 	return true;
 }
 
