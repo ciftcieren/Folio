@@ -80,6 +80,16 @@ public:
 	void SetScissor(const FIntRect& InScissor) { Scissor = InScissor; }
 
 	/**
+	 * Records a draw its caller built, such as a gradient whose texture coordinates it rescales, under the scissor
+	 * currently set like every other draw. Appending to GetDraws() instead leaves it unclipped.
+	 */
+	void AddBuilt(FFolioDraw&& Draw)
+	{
+		Draw.Scissor = Scissor;
+		GetDraws().Add(MoveTemp(Draw));
+	}
+
+	/**
 	 * Records text, whose texture is a distance field rather than an image.
 	 *
 	 * Unpremultiplied on the way in, because decoding sRGB on a premultiplied colour raises the

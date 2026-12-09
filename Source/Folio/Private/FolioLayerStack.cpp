@@ -834,7 +834,7 @@ void FFolioLayerStack::AddDraw(FFolioDraw&& Draw)
 	SyncMask(Layer);
 	Draw.bMasked = Layer.bClipMaskEnabled;
 	Draw.bMaskInverted = Layer.bClipMaskInverted;
-	Layer.Draws.GetDraws().Add(MoveTemp(Draw));
+	Layer.Draws.AddBuilt(MoveTemp(Draw));
 }
 
 void FFolioLayerStack::DrawTriangles(const TArray<FSlateVertex>& Vertices, const TArray<SlateIndex>& Indices,

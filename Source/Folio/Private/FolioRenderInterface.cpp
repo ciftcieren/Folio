@@ -2751,7 +2751,9 @@ void FFolioRenderInterface::RenderShader(const Rml::CompiledShaderHandle Shader,
 
 		if (DrawList)
 		{
-			DrawList->GetDraws().Add(MoveTemp(Draw));
+			Draw.bMasked = bRecordMaskEnabled;
+			Draw.bMaskInverted = bRecordMaskInverted;
+			DrawList->AddBuilt(MoveTemp(Draw));
 		}
 		else
 		{
