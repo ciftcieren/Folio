@@ -775,9 +775,7 @@ bool FFolioObjectModel::Mount(Rml::Context* Context, const FString& InModelName,
 	for (TFieldIterator<UFunction> It(InSource->GetClass()); It; ++It)
 	{
 		UFunction* Function = *It;
-		// A static function acts on no source, so it is never a command: a model class may carry one for
-		// Blueprint (an opener, a factory) without it being offered to markup or reported as rejected.
-		if (!Function->HasAnyFunctionFlags(FUNC_BlueprintCallable) || Function->HasAnyFunctionFlags(FUNC_Static))
+		if (!Function->HasAnyFunctionFlags(FUNC_BlueprintCallable))
 		{
 			continue;
 		}
