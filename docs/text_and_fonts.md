@@ -150,10 +150,37 @@ A text input or textarea with `dir="rtl"` types right to left. The arrow keys mo
 
 Folio ships no Hebrew or Arabic face. Put one in `UI/fonts/` or declare it with `@font-face`; a character the paragraph's face lacks is drawn by any registered face that has it.
 
+## Furigana and other ruby
+
+![Japanese with furigana over the kanji, and Chinese with pinyin over the hanzi](images/ruby.png)
+
+A reading above its base, such as furigana over kanji or pinyin over hanzi, is a `<ruby>` with the reading in an `<rt>`:
+
+```html
+<p><ruby>東京<rt>とうきょう</rt></ruby>の<ruby>空<rt>そら</rt></ruby>は<ruby>雨<rt>あめ</rt></ruby>が<ruby>降<rt>ふ</rt></ruby>っている。</p>
+```
+
+In a `<text>`, write it as `{ruby:とうきょう}東京{/}`, which a translator can add, move or leave out in the string. See [rich text](rich_text.md#the-grammar).
+
+The reading is half the size of its base and centred over it. Style it with `rt`:
+
+```css
+rt { font-size: 0.45em; color: #8fcfe0; }
+```
+
+- A reading wider than its base widens the base's box, so the characters either side move apart.
+- A line holding ruby grows to fit the reading. Give the paragraph a `line-height` of about 1.8 so every line is the same height.
+- A screen reader reads the base and skips the reading.
+- `<rb>` around the base is optional.
+
+Folio ships no Japanese or Chinese face. Add one the same way as for Hebrew or Arabic.
+
 
 ## Baking and caching
 
-Glyphs are generated on demand and cached to disk, so only the first run of a face pays for them. `Tools/msdfbake font` pre-bakes a face for a packaged build.
+Glyphs are generated on demand and cached to disk, so only the first run of a face pays for them. A glyph costs about 3 ms for each weight, and the glyphs of one string are spread over every core. 1,258 glyphs at one weight take about 0.25 s on 16 cores. `Tools/msdfbake font` pre-bakes a face for a packaged build.
+
+Each weight, and each of the four optical-size steps of a face with an `opsz` axis, is a face of its own with its own fields, about 25 KB a glyph. Inter's Latin, Greek and Cyrillic at nine weights and every size is over a gigabyte, so keep the weights a game uses to the few it needs.
 
 `folio.Font.Report` (or `uipreview --font-report`) prints which faces are loaded, their variation tuples, and what they cost in pages and glyphs.
 

@@ -97,9 +97,18 @@ Document->BindViewModel(TEXT("player"), MyCharacter);
 
 `Health` and `MaxHealth` are found by reflection, and the mock file steps aside once something is bound.
 
-In Blueprint, the **Bind View Model** node's **Model Name** pin is a dropdown of every `data-model` your documents declare.
-
 Bind before the document loads if you can, so the first frame does not show literal braces.
+
+### In Blueprint
+
+The bound object can be a Blueprint:
+
+1. Add `Health` and `MaxHealth` as float variables to your character Blueprint, or to a Blueprint of class **Object** made for the screen.
+2. Call **Bind View Model** on the Folio widget, with your Blueprint as the object. The **Model Name** pin is a dropdown of every `data-model` your documents declare.
+
+A Blueprint function or custom event with the name a document calls, like `data-event-click="Reload"`, runs when the button is clicked. It must have no return value.
+
+A plain Blueprint is polled every frame. To update only on a change, make the Blueprint's parent class `MVVMViewModelBase` and set **Field Notify** on its variables. The next section explains when that is worth it.
 
 ## Choosing how the data updates
 
@@ -107,7 +116,7 @@ Folio supports two ways, and the call site above is identical for both.
 
 **Notified.** If your object implements `INotifyFieldValueChanged`, Folio subscribes per field and only touches the document when a value changes. `UMVVMViewModelBase` implements it.
 
-**Polled.** Otherwise Folio re-reads every bound property once a frame and updates what changed. Works with any `UObject`, at a little cost per bound field per frame.
+**Polled.** Otherwise Folio re-reads every bound property once a frame and updates what changed. Works with any `UObject`, at a little cost per bound field per frame: about 1 µs a row for a three-field `data-for`, so 10,000 polled rows cost about 12 ms a frame. Give a long list a notifying source.
 
 **Notification wins when the source supports it**, and a notifying source is never also polled. The `bPollEveryFrame` argument only affects sources *without* notification: leave it `true` for anything that changes, or pass `false` for a screen whose values are read once at bind time, which skips the per-frame sweep.
 

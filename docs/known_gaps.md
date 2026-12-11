@@ -6,7 +6,7 @@ Every known limit, each with what to do instead. What *does* work is in **[UI_CO
 
 **A blur's edges differ slightly between renderers.** `filter: blur` and `backdrop-filter: blur` use a different kernel in each, so the band where a blur meets an unblurred edge can differ by up to about 20 levels out of 255, and more at the edge of the screen. The colour inside the blur matches.
 
-**In the world, layer effects work only in Surface mode.** In `After Tonemap` and `In Scene` the four properties are skipped with one warning naming them, and the element draws unfiltered and unmasked. Use **Surface** mode for a world document that needs them, and judge them with `examples/mask_image.rml`.
+**In the world, `backdrop-filter` works only in Surface mode.** In `After Tonemap` and `In Scene` it is skipped and the element draws over an unfiltered backdrop. `box-shadow`, `filter` and `mask-image` work in every mode.
 
 **A layer costs about 3/255 of brightness.** The 8-bit sRGB round trip through the render target lands it slightly darker than the same colour drawn directly, visible only side by side. Nothing to do; it is not worth a wider target format.
 
@@ -21,6 +21,10 @@ Every known limit, each with what to do instead. What *does* work is in **[UI_CO
 **A rounded corner scaled up shows facets.** A corner is a polygon sized for the radius before `transform`, so `scale(3)` on a small radius shows its straight pieces. Give the element its real size and radius instead of scaling it up.
 
 **The preview shows the colour of a screen document or an After Tonemap world document.** `uipreview` draws as Slate draws by default, and as an After Tonemap world document draws with `--draw-mode after-tonemap`. An In Scene or Surface document passes through the tonemapper or a lit material first, which the preview cannot reproduce. Check those in the engine.
+
+**Scrolling a long list draws every row.** RmlUi paints every element in a document when it redraws, including rows scrolled out of view, so scrolling a list of 7,000 rows (50,000 elements) costs about 30 ms a frame. Bind only the rows near the view with `data-for` and move that window as the list scrolls.
+
+**Very deep nesting costs more than its size.** Opening 1,000 nested elements takes about 20 ms and 2,000 about 60 ms. Flat structure is cheap: 50,000 elements in a list open in about 160 ms.
 
 ## Text
 
@@ -94,7 +98,7 @@ Every known limit, each with what to do instead. What *does* work is in **[UI_CO
 
 **Mock data does not hot reload in the engine.** A change to `UI/mock/<model>.json` is not picked up by a running game. Reopen the document; Studio and `uipreview` do reload it.
 
-**Surface mode is softer than the other draw modes.** It resolves the document at its render target's resolution rather than at final pixels. Use `After Tonemap` unless you need layer effects or non-planar geometry, and raise `Max Surface Scale` past 2 for a surface the player walks up to; see **[documents in the world](world_documents.md#if-it-looks-wrong)**.
+**Surface mode is softer than the other draw modes.** It resolves the document at its render target's resolution rather than at final pixels. Use `After Tonemap` unless you need `backdrop-filter` or non-planar geometry, and raise `Max Surface Scale` past 2 for a surface the player walks up to; see **[documents in the world](world_documents.md#if-it-looks-wrong)**.
 
 **The marker component has not been profiled.** Each `UFolioMarkerDocument` is one document and one context; idle ones skip their update, animating ones each lay out every frame. Measure with `stat Folio` before designing around a number; see **[performance](performance_profiling.md)**.
 

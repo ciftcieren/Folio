@@ -422,6 +422,10 @@ private:
 	/** Hands a saved layer to RmlUi as an ordinary texture. */
 	Rml::TextureHandle RegisterRenderTarget(class UTextureRenderTarget2D* Target);
 
+	/** Composites the bottom layer into a world document's recording, as one quad textured with the result. */
+	void RecordLayerComposite(float BlurSigma, TArrayView<const Folio::FColourFilter> Colour,
+		class UTextureRenderTarget2D* Mask, TConstArrayView<Folio::FLayerPass> Passes);
+
 	/**
 	 * Draws the bottom layer into Slate, which is what sits below it.
 	 *
@@ -536,10 +540,12 @@ private:
 	{
 		Rml::TextureHandle Texture = 0;
 		int32 Users = 0;
+		int64 Bytes = 0;
 	};
 	TMap<uint64, FBakedGradient> BakedGradients;
-	/** Bakes no shader holds any more, oldest first. */
+	/** Bakes no shader holds any more, oldest first, and the bytes they hold between them. */
 	TArray<uint64> UnusedGradients;
+	int64 UnusedGradientBytes = 0;
 	static uint64 GradientKey(const Folio::FGradient& Gradient, FVector2f BoxOrigin, FVector2f BoxSize, FIntPoint TextureSize);
 	void ReleaseBakedGradient(uint64 Key);
 

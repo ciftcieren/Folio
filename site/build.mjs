@@ -367,6 +367,23 @@ function indexPage(md, outRel, title)
 // ---------------------------------------------------------------------------------------------
 // Templates
 
+/**
+ * Page views to PostHog, on the published site only. No cookies (session storage), no autocapture,
+ * no recording and no person profiles, so there is nothing to ask consent for. The project is shared
+ * with Lila's app telemetry: filter on $host = fogspire.github.io.
+ */
+const ANALYTICS = `<script>
+if (location.hostname === 'fogspire.github.io') {
+	window.posthog = []; window.posthog._i = [['phc_AdD8EUXBERjBZgB2Nzd2zN6FYP6CfG2kRXgpJ76ZEwqq', {
+		api_host: 'https://eu.i.posthog.com', persistence: 'sessionStorage', person_profiles: 'identified_only',
+		autocapture: false, capture_pageview: true, capture_pageleave: true, disable_session_recording: true, disable_surveys: true,
+		advanced_disable_flags: true, capture_exceptions: false,
+	}, 'posthog']]; window.posthog.people = []; window.posthog.__SV = 1;
+	const s = document.createElement('script'); s.async = true; s.crossOrigin = 'anonymous';
+	s.src = 'https://eu-assets.i.posthog.com/static/array.js'; document.head.appendChild(s);
+}
+</script>`;
+
 function head({ title, description, outRel, bodyClass })
 {
 	const r = (p) => relativeUrl(outRel, p);
@@ -385,6 +402,7 @@ function head({ title, description, outRel, bodyClass })
 <link rel="stylesheet" href="${r('assets/site.css')}">
 <script>document.documentElement.classList.add('js')</script>
 <script defer src="${r('assets/site.js')}" data-root="${r('index.html').replace(/index\.html$/, '')}"></script>
+${ANALYTICS}
 </head>
 <body class="${bodyClass}">
 <a class="skip" href="#main">Skip to content</a>
@@ -520,7 +538,7 @@ function footerHtml(outRel, editSrc)
 	return `<footer class="foot">
 <div class="foot-inner">
 ${edit}
-<p>Folio ${VERSION} by Fogspire. <a href="${REPO}/blob/${BRANCH}/LICENSE" rel="noopener">MIT with the Commons Clause</a>. <a href="${r('changelog.html')}">Changelog</a> · <a href="${REPO}/issues" rel="noopener">Issues</a></p>
+<p>Folio ${VERSION} by Fogspire. <a href="${REPO}/blob/${BRANCH}/LICENSE" rel="noopener">MIT with the Commons Clause</a>. <a href="${r('changelog.html')}">Changelog</a> · <a href="${REPO}/issues" rel="noopener">Issues</a> · <a href="${r('docs/press.html')}">Press kit</a> · <a href="https://x.com/vaei00" rel="noopener">@vaei00 on X</a></p>
 </div>
 </footer>`;
 }
@@ -602,6 +620,8 @@ function landingPage(nav)
 	const youtubePattern = /^\[!\[([^\]]*)\]\(([^)]+)\)\]\(https:\/\/youtu\.be\/([\w-]+)\)$/;
 	const youtubeToken = introTokens.find((t) => youtubePattern.test(t.text.trim()));
 	const youtube = youtubeToken && youtubePattern.exec(youtubeToken.text.trim());
+	// A muted clip the screen plays until it is clicked, when the YouTube showcase replaces it.
+	const attractLoop = fs.existsSync(path.join(ROOT, 'docs/images/showcase_loop.mp4')) ? 'images/showcase_loop.mp4' : null;
 	const outro = introTokens.filter((t) => t !== lead && t !== firstVideo && t !== youtubeToken).map((t) => t.raw).join('\n');
 
 	// The download panel: the Download section's link, and its sentence after the link.
@@ -669,8 +689,9 @@ function landingPage(nav)
 <a href="${r('docs/index.html')}">Docs</a>
 <a class="nav-download" href="${downloadHref}">Download</a>
 <a href="${r('docs/studio.html')}">Studio</a>
-<a href="${r('docs/known_gaps.html')}">Known gaps</a>
-<a href="${r('changelog.html')}">Changelog</a>
+<a class="nav-minor" href="${r('docs/known_gaps.html')}">Known gaps</a>
+<a class="nav-minor" href="${r('changelog.html')}">Changelog</a>
+<a href="${r('docs/press.html')}">Press kit</a>
 ${supportButton()}
 </nav>
 ${repoTools()}
@@ -686,10 +707,13 @@ ${repoTools()}
 <main id="main">
 <section class="cabinet">
 <div class="bezel">
-${youtube ? `<div class="screen-glass paused" data-youtube="${escapeHtml(youtube[3])}">
+${youtube ? (attractLoop ? `<div class="screen-glass attract" data-youtube="${escapeHtml(youtube[3])}">
+<video src="${resolveHref(attractLoop, 'docs/overview.md', outRel)}" poster="${resolveHref(attractLoop.replace(/\.mp4$/, '.jpg'), 'docs/overview.md', outRel)}" autoplay muted loop playsinline preload="auto" aria-label="${escapeHtml(youtube[1])}"></video>
+<button type="button" class="screen-watch">${icon('play')}Watch the showcase with sound</button>
+</div>` : `<div class="screen-glass paused" data-youtube="${escapeHtml(youtube[3])}">
 <img src="${resolveHref(youtube[2], 'docs/overview.md', outRel)}" alt="${escapeHtml(youtube[1])}">
 <button type="button" class="screen-play" aria-label="Play the Folio showcase">${icon('play')}</button>
-</div>` : `<div class="screen-glass">${firstVideo ? `<video src="${firstVideo.text.trim()}" autoplay muted loop playsinline preload="metadata" aria-label="Folio showcase"></video>
+</div>`) : `<div class="screen-glass">${firstVideo ? `<video src="${firstVideo.text.trim()}" autoplay muted loop playsinline preload="metadata" aria-label="Folio showcase"></video>
 <button type="button" class="screen-play" aria-label="Play the showcase">${icon('play')}</button>` : ''}</div>
 <button type="button" class="loop-toggle" aria-pressed="false">Pause</button>`}
 </div>
@@ -874,7 +898,7 @@ function build()
 
 function serve(port = 4173)
 {
-	const types = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.json': 'application/json', '.png': 'image/png', '.gif': 'image/gif', '.woff2': 'font/woff2', '.svg': 'image/svg+xml' };
+	const types = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.json': 'application/json', '.png': 'image/png', '.jpg': 'image/jpeg', '.mp4': 'video/mp4', '.gif': 'image/gif', '.woff2': 'font/woff2', '.svg': 'image/svg+xml' };
 	http.createServer((req, res) =>
 	{
 		let p = decodeURIComponent(new URL(req.url, 'http://x').pathname);
