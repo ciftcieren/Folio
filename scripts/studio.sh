@@ -188,7 +188,11 @@ run_tests() {
 	cp "$repo_root/rcss/recipes/main_menu.rml" "$scratch/shell/UI/screens/test.rml"
 	cp "$repo_root/rcss/recipes/main_menu.rml" "$scratch/activity/UI/screens/test.rml"
 	cp "$repo_root/rcss/recipes/main_menu.rml" "$scratch/sprites/UI/screens/test.rml"
+	mkdir -p "$scratch/assets/UI/screens"
+	cp "$repo_root/rcss/recipes/main_menu.rml" "$scratch/assets/UI/screens/test.rml"
 	cp "$repo_root/rcss/recipes/main_menu.rml" "$scratch/colour/UI/screens/test.rml"
+	mkdir -p "$scratch/mask/UI/screens"
+	cp "$repo_root/rcss/recipes/main_menu.rml" "$scratch/mask/UI/screens/test.rml"
 	cp "$repo_root/rcss/recipes/main_menu.rml" "$scratch/images/UI/screens/test.rml"
 	cp -r "$studio/test/fixtures/data/UI" "$scratch/data/UI"
 	mkdir -p "$scratch/intellisense"
@@ -212,10 +216,14 @@ run_tests() {
 	run_scripted activity "$scratch/activity" UI/screens/test.rml
 	echo "Sprites"
 	run_scripted sprites "$scratch/sprites" UI/screens/test.rml
+	echo "Renaming files and sprites"
+	run_scripted assets "$scratch/assets" UI/screens/test.rml
 	echo "Player settings and accessibility"
 	run_scripted player "$scratch/player" UI/screens/skill_tree.rml
 	echo "Colour picker"
 	run_scripted colour "$scratch/colour" UI/screens/test.rml
+	echo "Mask editor"
+	run_scripted mask "$scratch/mask" UI/screens/test.rml
 	echo "Large images"
 	run_scripted images "$scratch/images" UI/screens/test.rml
 	echo "State machines"

@@ -1,5 +1,27 @@
 # Changelog
 
+## 2.5.0
+* `uipreview --watch-shot out.png` runs without a window and takes the screenshot again each time you save. See [testing a document](docs/testing_a_document.md)
+* `scripts/shots.sh` renders many screens at once onto a contact sheet, and can diff them against an earlier render. See [screenshots of many screens](docs/testing_a_document.md#screenshots-of-many-screens)
+* **Show in Folder** in Folio Studio opens your default file manager when it isn't Explorer
+
+## 2.4.1
+* A `mask-image` over a dark colour no longer breaks into coloured bands, in the engine or in Folio Studio
+
+## 2.4.0
+* Folio Studio edits `mask-image` in **Properties**. You can drag a linear, radial or conic gradient's stops and centre, or turn the gradient into a PNG and paint it in your image editor. See [masks](docs/studio_reference.md#masks)
+
+## 2.3.2
+* Changing a value in Folio Studio's inspector, such as a colour, no longer scrolls **Code** back to the selected element
+
+## 2.3.1
+* Folio supports Unreal 5.9, with its own prebuilt download for Windows. See [download](docs/download.md)
+
+## 2.3.0
+* Folio Studio and the VS Code extension complete sprite names and image, font and stylesheet paths as you type
+* Renaming or moving a file updates the paths that name it, with **Rename or Move** in Studio's **Files** or a rename in VS Code's Explorer. See [renaming art](docs/images.md#renaming-art)
+* F2 renames a sprite in its `@spritesheet` and everywhere it is drawn. **Pack** does the same for a packed sprite you renamed
+
 ## 2.2.0
 * A world document can run its update on a worker thread with **Update Thread** set to **Worker**. What it shows is then a frame behind the game. See [world document settings](docs/world_document_settings.md)
 * `box-shadow`, `filter` and `mask-image` work on world documents in **After Tonemap** and **In Scene**. Only `backdrop-filter` still needs **Surface**

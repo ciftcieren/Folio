@@ -1,5 +1,5 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, MenuItemConstructorOptions, nativeTheme, net, protocol, shell } from 'electron';
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync, spawn } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -48,6 +48,41 @@ function argument(name: string): string | undefined {
 
 function forward(value: string): string {
 	return value.split(path.sep).join('/');
+}
+
+let folderOpener: string | null | undefined;
+
+/** The program Windows opens folders with, or null when that is Explorer. */
+function replacementFileManager(): string | null {
+	if (folderOpener !== undefined) return folderOpener;
+	folderOpener = null;
+	if (process.platform !== 'win32') return folderOpener;
+	try {
+		const output = execFileSync('reg', ['query', 'HKCR\\Directory\\shell\\open\\command', '/ve'], { encoding: 'utf8', windowsHide: true });
+		const command = output.split('REG_', 2)[1] ?? '';
+		if (command && !/explorer\.exe/i.test(command)) folderOpener = command;
+	} catch {
+		// No open command of its own: folders go to Explorer.
+	}
+	return folderOpener;
+}
+
+/**
+ * Shows a file in its folder. Electron always reveals in Explorer, so when another file manager
+ * is the default, the folder goes to it through the default verb instead, without the selection.
+ */
+function revealInFolder(target: string): void {
+	if (!replacementFileManager()) {
+		shell.showItemInFolder(target);
+		return;
+	}
+	const folder = fs.existsSync(target) && fs.statSync(target).isDirectory() ? target : path.dirname(target);
+	spawn('cmd.exe', ['/d', '/s', '/c', `start "" "${folder}"`], {
+		detached: true,
+		stdio: 'ignore',
+		windowsHide: true,
+		windowsVerbatimArguments: true,
+	}).unref();
 }
 
 function isInside(directory: string, target: string): boolean {
@@ -444,6 +479,18 @@ function registerIpc() {
 		return forward(result.filePaths[0]);
 	});
 
+	ipcMain.handle('pick-program', async (_event, title: string, start: string) => {
+		const filters = process.platform === 'win32' ? [{ name: 'Programs', extensions: ['exe', 'bat', 'cmd'] }] : [];
+		const result = await dialog.showOpenDialog(window!, {
+			title,
+			defaultPath: start ? path.normalize(start) : undefined,
+			// A macOS app is a folder, and the dialog only offers it as one item when it may pick folders.
+			properties: process.platform === 'darwin' ? ['openFile', 'openDirectory'] : ['openFile'],
+			filters,
+		});
+		return result.canceled ? null : result.filePaths[0];
+	});
+
 	ipcMain.handle('open-project', (_event, root: string) => {
 		closeWatchers();
 		project = resolveProject(root);
@@ -485,7 +532,7 @@ function registerIpc() {
 
 	ipcMain.handle('exists', (_event, target: string) => fs.existsSync(assertAllowed(target)));
 	ipcMain.handle('watch', (_event, directory: string) => watchDirectory(assertAllowed(directory)));
-	ipcMain.handle('reveal', (_event, target: string) => shell.showItemInFolder(assertAllowed(target)));
+	ipcMain.handle('reveal', (_event, target: string) => revealInFolder(assertAllowed(target)));
 	ipcMain.handle('check-updates', () => checkForUpdates(studioDir, app.getVersion()));
 
 	// A layout is saved wherever the person says, and the ones kept in the default place are listed in the menu.
@@ -568,10 +615,29 @@ function registerIpc() {
 		const resolved = path.resolve(target);
 		if (!savedFiles.has(resolved) && !(project && isInside(project.root, resolved))) return 'not a file Studio saved';
 		if (how === 'reveal') {
-			shell.showItemInFolder(resolved);
+			revealInFolder(resolved);
 			return '';
 		}
 		return shell.openPath(resolved);
+	});
+
+	// Opens a project file in a program the person chose, or the system's default for it when they chose none.
+	ipcMain.handle('open-with', async (_event, target: string, program: string) => {
+		const resolved = path.resolve(target);
+		if (!project || !isInside(project.root, resolved)) return 'not a file in the project';
+		// A scripted run checks the request, and must not start a program on the machine running it.
+		if (testing) return fs.existsSync(resolved) ? '' : `${resolved} does not exist`;
+		if (!program) return shell.openPath(resolved);
+		if (!fs.existsSync(program)) return `${program} does not exist`;
+		return new Promise<string>((resolve) => {
+			const mac = process.platform === 'darwin' && program.endsWith('.app');
+			const child = spawn(mac ? 'open' : program, mac ? ['-a', program, resolved] : [resolved], { detached: true, stdio: 'ignore' });
+			child.once('error', (error) => resolve(error.message));
+			child.once('spawn', () => {
+				child.unref();
+				resolve('');
+			});
+		});
 	});
 
 	ipcMain.handle('find-ffmpeg', () => findFfmpeg());
@@ -612,6 +678,20 @@ function registerIpc() {
 	ipcMain.handle('default-shell', () => {
 		const { file, args } = terminalShell();
 		return [file, ...args].join(' ');
+	});
+
+	ipcMain.handle('rename', (_event, from: string, to: string) => {
+		const source = assertAllowed(from);
+		const target = assertAllowed(to);
+		// On a disk that ignores case, a change of case alone finds the file itself.
+		if (fs.existsSync(target) && source.toLowerCase() !== target.toLowerCase()) return path.basename(target) + ' already exists.';
+		try {
+			fs.mkdirSync(path.dirname(target), { recursive: true });
+			fs.renameSync(source, target);
+			return '';
+		} catch (error) {
+			return error instanceof Error ? error.message : String(error);
+		}
 	});
 
 	// To the system's trash, so a file deleted by mistake can be put back.
