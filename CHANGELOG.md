@@ -1,5 +1,22 @@
 # Changelog
 
+## 2.6.2
+* Press Ctrl+F in Folio Studio's **Properties** to find a property by name, label or value. See [Studio reference](docs/studio_reference.md#panels)
+* A `rotateX` or `rotateY` of a few degrees under a deep `perspective` draws tilted. It was drawn flat
+
+## 2.6.1
+* Folio Studio's **Code** shows a colour swatch for colours inside a function, such as `filter: glow(#5636b1b6 6dp 4)` or `linear-gradient(...)`. Picking a colour there writes the hex Folio reads
+* A `<text>` with `reveal` follows its parent's `opacity` and `color` while it types. It stayed invisible until the reveal finished if the parent was fading in from 0
+
+## 2.6.0
+* Folio Studio searches the project's files with **Search** (Ctrl+Shift+F), including changes you haven't saved. See [Studio reference](docs/studio_reference.md#panels)
+* `box-shadow` draws in Folio Studio again. 2.5.1 stopped it drawing there, but not in the engine
+* Clicking a stylesheet problem in Folio Studio's **Problems** opens that stylesheet at the line, rather than the document
+* Group headings in Folio Studio's **Library** and **Docs** lists are bold, with their items indented under them
+
+## 2.5.1
+* A `mask-image` over a dark colour no longer breaks into coloured bands in Folio Studio. 2.4.1 fixed it in the engine and uipreview, but not in Studio.
+
 ## 2.5.0
 * `uipreview --watch-shot out.png` runs without a window and takes the screenshot again each time you save. See [testing a document](docs/testing_a_document.md)
 * `scripts/shots.sh` renders many screens at once onto a contact sheet, and can diff them against an earlier render. See [screenshots of many screens](docs/testing_a_document.md#screenshots-of-many-screens)

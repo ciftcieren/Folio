@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { RefObject, useState } from 'react';
 import { host } from '../host';
 
 function load(key: string): Set<string> {
@@ -33,6 +33,43 @@ export function GroupRow({ name, count, open, toggle }: { name: string; count: n
 			<span className="twisty">{open ? '▾' : '▸'}</span>
 			<span className="grow">{name}</span>
 			<span className="count">{count}</span>
+		</div>
+	);
+}
+
+/** True when every word of the query appears somewhere in the text. An empty query matches everything. */
+export function matches(query: string, ...text: (string | undefined)[]): boolean {
+	const haystack = text.join(' ').toLowerCase();
+	return query.toLowerCase().split(/\s+/).every((word) => haystack.includes(word));
+}
+
+/**
+ * A filter field pinned to the top of a scrolling panel. Escape clears it, or with `onClose`, closes it.
+ */
+export function SearchField({ value, onChange, placeholder, inputRef, onClose }: {
+	value: string;
+	onChange: (value: string) => void;
+	placeholder: string;
+	inputRef?: RefObject<HTMLInputElement | null>;
+	onClose?: () => void;
+}) {
+	return (
+		<div className="panel-search">
+			<input
+				ref={inputRef}
+				type="search"
+				value={value}
+				placeholder={placeholder}
+				spellCheck={false}
+				autoFocus={!!onClose}
+				onChange={(event) => onChange(event.target.value)}
+				onKeyDown={(event) => {
+					if (event.key !== 'Escape' || (!value && !onClose)) return;
+					event.stopPropagation();
+					if (onClose) onClose();
+					else onChange('');
+				}}
+			/>
 		</div>
 	);
 }
