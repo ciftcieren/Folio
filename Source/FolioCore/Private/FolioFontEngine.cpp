@@ -1386,7 +1386,11 @@ namespace Folio
 			//
 			// Plane bounds are y-up from the baseline; RmlUi's y runs down the screen. So is the
 			// shaper's offset, which only a mark attached to another glyph carries.
-			const float PenX = std::round(Position.x + Pen + Glyph.OffsetXEm * Scale);
+			//
+			// Across, only a hinted bitmap needs the whole pixel. A field draws anywhere, and rounding each
+			// of its glyphs moved a gap by up to a pixel, which showed as holes inside small words.
+			const float ExactX = Position.x + Pen + Glyph.OffsetXEm * Scale;
+			const float PenX = bHinted ? std::round(ExactX) : ExactX;
 			const float BaselineY = std::round(Position.y - Glyph.OffsetYEm * Scale);
 
 			const FRasterGlyph* Raster = bHinted && bDraw && !Box->bEmpty
