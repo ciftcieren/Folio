@@ -42,9 +42,10 @@ bool FFolioGlyphFallbackTest::RunTest(const FString&)
 
 	const FString Fonts = FPaths::ConvertRelativePathToFull(Plugin->GetBaseDir()) / TEXT("fonts");
 
-	// Two faces of this test's own, so the result does not depend on which fonts the game ships.
-	// Roboto Mono covers Latin-1 and stops; Inter carries the rest of the Latin blocks, so the
-	// pair straddles a coverage edge without either being a contrived file.
+	// Two faces of this test's own. Roboto Mono covers Latin-1 and stops; Inter carries the rest of
+	// the Latin blocks, so the pair straddles a coverage edge without either being a contrived file.
+	// The game's faces take part in the fallback too, and come first, so the character below has to
+	// be one they lack or draw from Inter as well.
 	if (!TestTrue(TEXT("the narrow face registers"),
 			Engine->RegisterVariableFace(Folio::ToRmlString(Fonts / TEXT("RobotoMono-Variable.ttf")),
 				"folio-fallback-narrow", Rml::Style::FontStyle::Normal, {}))
@@ -61,13 +62,6 @@ bool FFolioGlyphFallbackTest::RunTest(const FString&)
 			Rml::Style::FontWeight::Normal, 48);
 	};
 
-	const Rml::FontFaceHandle Narrow = HandleFor("folio-fallback-narrow");
-	const Rml::FontFaceHandle Wide = HandleFor("folio-fallback-wide");
-	if (!TestTrue(TEXT("both faces resolve to handles"), Narrow != 0 && Wide != 0))
-	{
-		return false;
-	}
-
 	const Rml::String Language;
 	const Rml::TextShapingContext Context{Language, Rml::Style::Direction::Ltr,
 		Rml::Style::FontKerning::Auto, 0.0f};
@@ -79,10 +73,20 @@ bool FFolioGlyphFallbackTest::RunTest(const FString&)
 
 	// Escaped rather than written out, so nothing that reformats this file can re-encode the very
 	// characters the test is about.
-	// U+018F, which Inter has and Roboto Mono does not.
-	const Rml::String Missing = "\xC6\x8F";
+	// U+0186, which Inter has and Roboto Mono does not.
+	const Rml::String Missing = "\xC6\x86";
 	// U+F0110, private use, which nothing here has.
 	const Rml::String Nobody = "\xF3\xB0\x84\x90";
+
+	// Measured before anything asks for the wide face by name. A variable face has no instance until
+	// then, and still has to lend its glyphs.
+	const Rml::FontFaceHandle Narrow = HandleFor("folio-fallback-narrow");
+	const int Borrowed = Narrow != 0 ? Measure(Narrow, Missing) : 0;
+	const Rml::FontFaceHandle Wide = HandleFor("folio-fallback-wide");
+	if (!TestTrue(TEXT("both faces resolve to handles"), Narrow != 0 && Wide != 0))
+	{
+		return false;
+	}
 
 	if (!TestTrue(TEXT("a covered string measures at all"), Measure(Narrow, "AA") > 0))
 	{
@@ -90,7 +94,7 @@ bool FFolioGlyphFallbackTest::RunTest(const FString&)
 	}
 
 	TestEqual(TEXT("a character the face lacks is drawn by the face that has it"),
-		Measure(Narrow, Missing), Measure(Wide, Missing));
+		Borrowed, Measure(Wide, Missing));
 
 	TestEqual(TEXT("the borrowed glyph is the only difference the line sees"),
 		Measure(Narrow, "A" + Missing + "A"),

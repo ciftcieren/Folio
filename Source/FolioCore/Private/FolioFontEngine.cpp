@@ -822,16 +822,19 @@ namespace Folio
 
 			for (const std::unique_ptr<FFaceEntry>& Entry : Impl->Faces)
 			{
-				if (Entry.get() == Resolved.Entry || Entry->bFallback != bWantFallback
-					|| Entry->Instances.empty())
+				if (Entry.get() == Resolved.Entry || Entry->bFallback != bWantFallback)
 				{
 					continue;
 				}
 
 				// Coverage is a property of the file, so any instance can answer it. Asking one
 				// that already exists keeps a face nobody ends up drawing from being cut at this
-				// size just to be rejected.
-				if (Entry->Instances.front().second->GetGlyphIndex(Codepoint) == 0)
+				// size just to be rejected. A variable face has none until something draws with it,
+				// so it is cut here: skipped, its characters would stay missing in this handle.
+				FFolioFontFace* Asked = Entry->Instances.empty()
+					? GetInstance(*Entry, BuildCoords(*Entry, Resolved.Weight, Resolved.OpticalSize))
+					: Entry->Instances.front().second.get();
+				if (Asked == nullptr || Asked->GetGlyphIndex(Codepoint) == 0)
 				{
 					continue;
 				}
