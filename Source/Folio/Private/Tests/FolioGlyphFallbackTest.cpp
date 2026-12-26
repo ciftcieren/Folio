@@ -66,10 +66,12 @@ bool FFolioGlyphFallbackTest::RunTest(const FString&)
 	const Rml::TextShapingContext Context{Language, Rml::Style::Direction::Ltr,
 		Rml::Style::FontKerning::Auto, 0.0f};
 
+	// Before rounding: whole-pixel widths of the parts do not have to add up to that of the string.
 	const auto Measure = [&](Rml::FontFaceHandle Handle, const Rml::String& Text)
 	{
-		return Engine->GetStringWidth(Handle, Text, Context, Rml::Character::Null);
+		return Engine->GetStringWidthExact(Handle, Text, Context, Rml::Character::Null);
 	};
+	constexpr float Tolerance = 0.01f;
 
 	// Escaped rather than written out, so nothing that reformats this file can re-encode the very
 	// characters the test is about.
@@ -81,7 +83,7 @@ bool FFolioGlyphFallbackTest::RunTest(const FString&)
 	// Measured before anything asks for the wide face by name. A variable face has no instance until
 	// then, and still has to lend its glyphs.
 	const Rml::FontFaceHandle Narrow = HandleFor("folio-fallback-narrow");
-	const int Borrowed = Narrow != 0 ? Measure(Narrow, Missing) : 0;
+	const float Borrowed = Narrow != 0 ? Measure(Narrow, Missing) : 0.0f;
 	const Rml::FontFaceHandle Wide = HandleFor("folio-fallback-wide");
 	if (!TestTrue(TEXT("both faces resolve to handles"), Narrow != 0 && Wide != 0))
 	{
@@ -94,11 +96,11 @@ bool FFolioGlyphFallbackTest::RunTest(const FString&)
 	}
 
 	TestEqual(TEXT("a character the face lacks is drawn by the face that has it"),
-		Borrowed, Measure(Wide, Missing));
+		Borrowed, Measure(Wide, Missing), Tolerance);
 
 	TestEqual(TEXT("the borrowed glyph is the only difference the line sees"),
 		Measure(Narrow, "A" + Missing + "A"),
-		Measure(Narrow, "AA") + Measure(Wide, Missing));
+		Measure(Narrow, "AA") + Measure(Wide, Missing), Tolerance);
 
 	// A character nobody covers stays with the face that was asked for, so it goes missing the
 	// same way everywhere rather than differently per face.
