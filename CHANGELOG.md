@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.7.0
+* `ramp` picks a colour off a gradient from a bound value, like a colour ramp in a material: `data-style-background-color="Health | ramp('#d9534f', '#f0c832', '#63c98a')"`. See [data binding](docs/data_binding.md#a-colour-from-a-value)
+* Folio Studio edits colour ramps on a gradient bar: click the swatch beside a colour binding in **Properties**. A ramp saved to `UI/ramps/health.ramp` can be used anywhere as `ramp('health')`
+* Folio Studio completes `arc`, `wedge` and `ramp` after a `|` in an expression
+
+## 2.6.3
+* Elements with a 3D transform, such as `rotateX` under `perspective`, take less CPU time to draw when they aren't moving
+
 ## 2.6.2
 * Press Ctrl+F in Folio Studio's **Properties** to find a property by name, label or value. See [Studio reference](docs/studio_reference.md#panels)
 * A `rotateX` or `rotateY` of a few degrees under a deep `perspective` draws tilted. It was drawn flat
